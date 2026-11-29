@@ -14,6 +14,7 @@ The specification it builds on lives next to it: [spec/Bottleneck-specification-
 | [6. Phases](#6-phases) | Plan and summary per phase |
 | [7. How it works](#7-how-it-works-learning-notes) | Plain-language learning notes per phase, with interview questions |
 | [8. Reference](#8-reference) | Repository layout and commands |
+| [9. Security and threat model](#9-security-and-threat-model) | What is protected, the threats and their defences, accepted risks |
 
 ---
 
@@ -23,8 +24,8 @@ _Last updated: 2026-11-29_
 
 | | |
 |---|---|
-| **Current phase** | Phase 5 extras: the editor after the redesign. The owner approved the redesign and the OpenStreetMap import on 2026-11-29; `redesign-1` (redesign rounds 1–4, D-069 to D-072, and OSM import with car parks, D-073, D-074) is merged into `main`. Car park settings in the editor, separate car park entry and exit, and walking sources at the map's edge followed (D-075). Phase 4's VPS deployment (4f) waits for the owner. Next: Phase 6, the showcase. |
-| **Done** | Phases 0–3, Phase 4 (4a–4e), Phase 5 (5a–5c), the redesign and the OSM import are merged into `main`; Vercel deploys `main` (static, without the server). |
+| **Current phase** | **Phase 6 (showcase) done** on 2026-11-29: a welcome tour, "When must the gates open?" first in the comparison, the invariant table and a rewritten README, the threat model (section 9), a new demo GIF (D-076 to D-078). Before it: the redesign, the OpenStreetMap import and the car park editor (D-069 to D-075). Left: the owner's [human] checks, the VPS (4f), and the optional Phases 7 and 8. |
+| **Done** | Phases 0–3, Phase 4 (4a–4e), Phase 5 (5a–5c), the redesign, the OSM import and Phase 6 are merged into `main`; Vercel deploys `main` (static, without the server). |
 | **Git state** | `main`: everything above. `phase-4`, `phase-4-frontend-wip`, `phase-5` and `redesign-1` are merged and can be deleted. |
 | **Live demo** | Vercel (the owner imported the repository on 2026-11-11); every push to `main` deploys. The server part runs only with Docker Compose (`npm run stack:up`) until there is a VPS. |
 | **CI** | GitHub Actions: `check` (schema check, lint, typecheck, unit and validation tests, build), `secrets` (gitleaks over the whole history), `e2e` (Playwright, Chromium) and `api` (.NET tests with Testcontainers and the real sidecar) |
@@ -59,13 +60,18 @@ _Last updated: 2026-11-29_
 - **OpenStreetMap import** (D-073, D-074): an `.osm` export becomes a venue with roads, buildings, walkable ground, suggested gates, sources, and working car parks with stalls, barriers and car sources.
 - **Car parks in the editor** (D-075): select a car park to set its barriers (kind, lanes), where drivers pay (pay machines are placed by the walking exit), which stall cars take and what happens when it is full; deleting one removes its barriers and its way in and out. Imported car parks get a way out apart from the way in. Without a stop in the box, people walk in where footways leave the map.
 
-**Still open:** the VPS deployment (4f), stored map images on the server, and the owner's [human] checks (below).
+**What exists after Phase 6** (merged to `main` on 2026-11-29):
+- **A welcome tour** on the first visit (D-077) and **"When must the gates open?"** leading the comparison (D-076).
+- **README** for a first-time reader, with the nine invariants and their tests, measured numbers and limitations; **section 9** with the threat model; a new demo GIF (D-078).
+
+**Still open:** the VPS deployment (4f), stored map images on the server, the optional Phases 7 and 8, and the owner's [human] checks (below).
 
 ### What the owner needs to do now
 
 1. **Live jam check** (Phase 1 [human]): open the Vercel URL, press Play on the concert example and see a queue form within 2 minutes; confirm that the "Engine self-check" line says **✓ Match: bit-identical to Node**. Send me the URL and I will put it in the README (it currently says "link added after deployment check").
 2. **`?perf=1` numbers** (Phase 1 [human]): on the machine you consider the reference machine, run with `?perf=1`, 8×, the concert example for about a minute, and send me frame p95, worker tick p95, CPU, browser and agent count.
-3. **Confirm the README and the GIF** (Phase 2 [human]): look at `README.md` on GitHub and at `docs/media/demo.gif`; tell me if anything is unclear or wrong.
+3. **Confirm the README and the GIF** (Phase 2 and 6 [human]): the README was rewritten in Phase 6 and the GIF re-recorded; look at `README.md` on GitHub; tell me if anything is unclear or wrong.
+3a. **First-visit check** (Phase 6 [human]): give the live page, in a private window, to someone who has never seen it, without explaining; see whether they find the busiest moment and the comparison and can say which scenario is better (section 4, Phase 6).
 4. **For the VPS deployment (4f, the second CV milestone):** a VPS with Docker (2 vCPU, 4 GB RAM), SSH access for me, and a domain or subdomain pointed at it; for off-box backups, an rclone remote (for example an S3-compatible bucket) and a gpg public key whose private half only you keep.
 5. **Try the server locally if you like:** `npm run stack:up`, then open http://localhost:8080, pick "Share & server", publish, and run a lane sweep. `npm run stack:down` stops it. Docker Desktop needs about 4 GB free; the 7 `eventpark-*` containers of your other project were stopped (not removed) on 2026-11-15 to free memory, start them again when you need them.
 6. **Optional: upgrade Node.js** on your machine to 24 LTS (you have 20.19, which reached end of life in April 2026).
@@ -659,6 +665,36 @@ apps/web/src/validation/buildValidator.ts` from `/schema/common` and `/schema/sc
 - **Alternatives:** Editing each barrier on its own (a car park's barriers almost always work alike; the schema still allows different ones); importing OSM `entrance` nodes as destinations (the owner's file has one entrance node, on no hall); edge sources everywhere, even when cut off (two of the owner's six edge footways cannot reach the gates).
 - **Consequences:** On the owner's file: 5 walking sources; with Hala 1A as the destination, a 2,000-person concert with 35% by car runs with nobody unreachable, everyone reaching the hall, every car parked (42, 157, 142, 12; none turned away) and the car parks empty 48 to 62 minutes after the event. Tests: `osm.test.ts` (the way out apart from the way in; plate barriers with two lanes, still valid and running; pay machines placed, valid, used by drivers, and the lot empties; overflow without another car park; deleting a car park; clicking selects the car park; edge sources on both sides of the sidewalk, connected), `e2e/editor-osm.spec.ts` (select an imported car park, change entry and payment, delete and undo).
 
+
+### D-076 "When must the gates open?" leads the comparison, computed in the browser (E6)
+- **Context:** Review E6 asks for "latest gate opening for 95% inside" first in the comparison. The answer existed only as a server job (D-060), which the static site cannot run. Measured "of everyone", 95% inside by the start is impossible on the concert presets: about 11% arrive after the start on purpose (E3), and the concert examples keep 2% late.
+- **Decision** (`compare/gateOpening.ts`, `ui/GateOpeningCard.tsx`):
+  - After a comparison, the first card asks "When must the gates open?" with a target (90, 95 or 99%, default 95%) and a button. For each scenario with a fixed start it runs the gates opening 120, 105, 90, 75, 60, 45, 30, 20 and 10 minutes before the start, with the first scenario's seed (common random numbers), on the comparison's batch workers.
+  - **Measure:** the share of people who **arrived before the start** that are through the gates by the start: 1 − arrivedButOutsideAtStart ÷ (agents − notYetArrivedAtStart). Latecomers are named separately ("no opening time can get them in early").
+  - **Answer:** the latest opening that meets the target ("open the gates 1 h 15 min before the start (18:45) or earlier"), or "not even 2 h before the start is enough (at best 72.3%)". A table lists the share per opening.
+  - **Speed:** each run stops a minute after the start (the question needs nothing later), and the search goes from the earliest opening to the latest and stops a scenario at its first miss (an earlier opening never lets fewer people in). Late openings are the slow runs: thousands of people waiting at closed gates make a dense crowd (measured in Node for 5 lanes: 1.4 s at 120 min, 19 s at 45 min, 21 s at 10 min). On the concert, 3 against 5 lanes needs 6 runs instead of 18, about 50 s in the production build.
+  - A finished server sweep for a shared venue still shows its own line above (D-064).
+- **Alternatives:** All candidates in parallel (18 runs, about 4 min in Node; the late ones are wasted once an earlier one misses); bisection (fewer runs in theory, but it starts in the middle, where runs are slow, and gives no table); "of everyone" (never met on the presets, so the card would always say "never"); running it automatically with every comparison (a minute of CPU nobody asked for).
+- **Consequences:** On the concert at 95%: **5 lanes: open by 18:45 (75 min before); 3 lanes: never (72.3% at best with 2 h)**. The answer assumes the arrival curve does not depend on the opening time (people come when they planned to). Tests: `compare/gateOpening.test.ts` (rounds, seeds, the stopping horizon, the measure, the answer; the concert answer above with 6 runs), `e2e/welcome.spec.ts` (the card leads the comparison; the answer in words in the production build).
+
+
+### D-077 A first-visit welcome tour
+- **Context:** Phase 6's [human] check: a first-time visitor loads an example, runs it and compares two scenarios without instructions. The app opened on a playing concert with no hint of what to look at or what the other sections are for.
+- **Decision** (`ui/Welcome.tsx`): on the first visit a card over the map says what the app shows and offers three steps, each a button that does it: **jump to the busiest moment**; **compare** the venue's first two built-in scenarios (on the concert: 3 lanes against 5 lanes), which opens Compare and runs it; **open the venue editor**. After step 1 the card shrinks to one line ("Press Play to watch the queues grow. Next: Compare · Open the venue editor"), so it does not hide the queue. Closing it, or taking step 2 or 3, is remembered in this browser (`bottleneck.welcome.v1`; if storage is blocked it simply shows again); "Show the welcome tour" in the sidebar brings it back. It does not show on a shared-venue link.
+- **Alternatives:** A step-by-step overlay that highlights controls (more code and fragile with a responsive layout); a separate landing page (one more click before the thing itself); a video (does not teach the controls).
+- **Consequences:** Every browser test now starts with the card on the map; the existing tests pass unchanged (it covers nothing they click). Test: `e2e/welcome.spec.ts` (the steps, the comparison's verdicts, closed after a reload, reopened from the sidebar).
+
+
+### D-078 Phase 6: invariant tests listed in the README, security notes in this document
+- **Context:** Spec Phase 6: every invariant in 7.1 has a passing test, listed in the README; a final README (architecture, decisions, how to run, limitations); `docs/security.md` with a threat model; a short demo video.
+- **Decision:**
+  - **Invariant table** in the README: each of the nine invariants with the tests and CI jobs that check it. Three gaps were closed with new tests: the map image is display only (another image, or none, gives the same hash: `examples/test/invariants.test.ts`); engine purity as a test, not only the compiler and the linter (the same file scans the engine's imports and globals, and checks that its own scan would catch a use); invariants 7 and 8 in the browser (`e2e/smoke.spec.ts`: the run's assumptions are listed and labelled "assumed"; the page loads and plays without a single request to another origin).
+  - **Security notes and the threat model** are [section 9](#9-security-and-threat-model) of this document, not `docs/security.md` (D-001: one document).
+  - **README:** rewritten for a first-time reader: what you can do, "use your own numbers" (review E7), the architecture with a diagram, the invariant table, measured numbers, limitations, how to run.
+  - **Demo:** `record-demo.spec.ts` now follows the welcome tour (busiest moment, comparison with the gate card, editor); the 3.5-minute recording is cut with ffmpeg to 46 s (the wait while the seek re-runs is dropped, the crowd building up is played 5× faster), 3.4 MB.
+- **Alternatives:** A separate `docs/security.md` (the owner keeps one document); listing only test file names (the table says what each test shows).
+- **Consequences:** The README's measured numbers come from the tests and examples and change if the engine's numbers change.
+
 ---
 
 ## 3. Review notes triage
@@ -689,21 +725,21 @@ What happened to each point in [keep-in-mind.md](spec/keep-in-mind.md). "Adopt" 
 | C3 | 20 Hz snapshots too coarse at 8× | **Adopt**: snapshots carry velocity; the renderer extrapolates | done in Phase 1 (D-029) |
 | C4 | Undo: inverse commands vs immutable documents | **Adopt**: undo stores previous document references (cheap with structural sharing), not inverse commands | **done in Phase 5** (D-066) |
 | C5 | Next.js adds little | **Adopt**: D-002 | done |
-| C6 | Accessibility and mobile | **Adopt**: table alternatives for charts, keyboard-accessible editor tools, `aria-live` headline number, canvas hidden by default below about 768 px | Phase 1 `aria-live` headline number; Phase 4 sweep chart has a table; Phase 5 keyboard-accessible editor tools (D-066); the mobile canvas rule is left for the redesign |
+| C6 | Accessibility and mobile | **Adopt**: table alternatives for charts, keyboard-accessible editor tools, `aria-live` headline number, canvas hidden by default below about 768 px | Phase 1 `aria-live` headline number; Phase 4 sweep chart has a table; Phase 5 keyboard-accessible editor tools (D-066); the canvas hidden below 768 px is in place (`NARROW_PX` in `SimulationView.tsx`) |
 | D1 | Limit the job runner | **Adopt**: one job at a time, per-venue and global queue caps, work budget (seeds × points × simulated hours), per-run timeout, jobs need the edit key | **done in Phase 4** (D-060) |
 | D2 | .NET to Node contract | **Adopt**: a stateless internal HTTP sidecar; the database is the real queue (`Channel<T>` only wakes the runner); unique (venueId, requestId); Running→Queued on startup; `engineVersion` stored per result | **done in Phase 4** (D-054, D-060) |
 | D3 | CSP, constant-time compare, atomic key rotation, no cookies | **Adopt**: CSP already in place (D-009); the rest in Phase 4 | **done** (D-009, D-056) |
 | D4 | Rate limits behind Caddy | **Adopt**: forwarded headers configured; concrete limits and global caps written down in Phase 4 | **done in Phase 4** (D-058) |
 | D5 | Upload pixel caps, jsonb caps, validate around migrations, ImageSharp licence | **Adopt**; the licence is checked before use (fallback: SkiaSharp) | **done in Phase 4**: SkiaSharp (D-055, D-059) |
 | D6 | Backups RPO/RTO, encryption, include uploads | **Adopt** | **done in Phase 4** (D-062); off-box copy untested until the VPS |
-| D7 | README: .NET is orchestration and persistence | **Adopt** | Phase 4/6 |
+| D7 | README: .NET is orchestration and persistence | **Adopt** | **done** (README "How it is built", Phase 6) |
 | E1 | Capacity in people/hour next to peak demand; first time under 85% utilisation | **Adopt** | done in Phase 1 (D-025) |
 | E2 | Turnstile 4 s is slow: card 3 s vs QR 4.5 s, 50/50 | **Adopt** as the new assumed default (mixed distribution) | done in Phase 1 (D-024) |
 | E3 | Arrivals too smooth: groups of 1–5, late tail | **Adopt**: groups choose the same lane; concert preset gets ~20% of arrivals in the last 15 min | done in Phase 1 (D-018; the concert example uses its own curve, D-028) |
 | E4 | Bag-policy field; car share per preset | **Adopt**: bag policy (none / clear bag / full search) sets screening time (Phase 1); car share fair 55%, concert 35%, stadium 30% (Phase 3) | **done**: bag policy in Phase 1 (D-024); car share defaults exported as `CAR_SHARE_DEFAULTS` in Phase 3 (D-046) |
 | E5 | Payment defaults pessimistic | **Adopt**: card/cash mix for pay-at-barrier and pay stations | **done in Phase 3** (D-044, D-049) |
-| E6 | "Latest gate opening for 95% inside" first in comparison | **Adopt** once sweeps exist | sweep **done in Phase 4** (D-060); putting it first in the comparison view is left for the Phase 6 showcase |
-| E7 | README: replace defaults with measured throughput | **Adopt** | Phase 6 |
+| E6 | "Latest gate opening for 95% inside" first in comparison | **Adopt** once sweeps exist | sweep **done in Phase 4** (D-060); **first in the comparison view in Phase 6**, computed in the browser and measured over on-time arrivals (D-076) |
+| E7 | README: replace defaults with measured throughput | **Adopt** | **done in Phase 6** (README "Use your own numbers", D-078) |
 | F1 | Too many documents | **Replaced** by D-001 (one document) | done |
 | F2 | Cut order if time runs out | **Adopt**: Phase 8 → Phase 7 → heatmap and scrubber → jockeying and logit choice → editor extras → VPS backups | always |
 
@@ -768,8 +804,8 @@ Every check from spec section 9, sorted into the phase where the work actually h
 - [x] [test] A read-only link shows the venue but rejects edits (full-stack Playwright `stack.spec.ts`: editor tools and save disabled; the API refuses writes without the edit key, `SharingTests.cs`)
 
 ### Phase 6: Showcase
-- [ ] [human] A first-time visitor loads an example, runs it and compares two scenarios without instructions
-- [ ] [test] Every invariant in 7.1 has a passing test, listed in the README
+- [ ] [human] A first-time visitor loads an example, runs it and compares two scenarios without instructions. *Ready for owner review (D-077):* open the live page in a private window (or clear the site data) and hand it to someone who has not seen it, without explaining anything. Watch whether they find the busiest moment and the comparison from the welcome card, and whether they can say which scenario is better and why. The automated half passes: `e2e/welcome.spec.ts` follows the same steps.
+- [x] [test] Every invariant in 7.1 has a passing test, listed in the README (the README table "Invariants and their tests"; new tests for the map image, engine purity, assumptions and no foreign requests: D-078)
 
 ### Phase 7 (optional): Parking layout generator
 - [ ] [test] A 50 × 100 m rectangle at 90° gives the stall count of a hand calculation from the default dimensions
@@ -980,6 +1016,25 @@ All Fixed rules from spec sections 4.1, 4.5, 5, 7, 8 and 11 in one place (review
 - **Looked at in the browser:** a venue drawn from scratch (walkable area, source, gate with 4 lanes, destination: "No problems found"), and a copy of the concert venue in the editor.
 - **Deferred:** drawing roads, car parks and screening stages; storing background images (session-only for now) and uploading them for shared venues; the mobile canvas rule (C6). A Playwright test of calibration on a real image (the calibration maths is tested in Vitest: a 100 m distance measures 100 m ± 1%).
 - **Known limitations:** the editor's view fits all coordinates, so a venue with a long public road shows its buildings small until zoomed; the editor does not check that a car park's roads connect (a run turns such cars away and counts them, D-041).
+
+
+### Phase 6: Showcase
+
+**Plan** (2026-11-29)
+- **6a. First visit:** a welcome tour that leads to the busiest moment, a comparison and the editor (D-077).
+- **6b. The gate question first in the comparison** (review E6), computed in the browser (D-076).
+- **6c. Invariants:** every spec 7.1 invariant with its tests, listed in the README; close the gaps with new tests (D-078).
+- **6d. README, security notes, demo:** a final README (architecture, decisions, how to run, limitations, measured numbers, "use your own numbers", E7); the threat model as section 9 here; a new demo GIF.
+- **6e. Performance pass:** measure the engine again and look for slow paths in the new features.
+- *Risks:* a tour that hides what it points at; a gate search too slow to wait for.
+
+**Summary** (2026-11-29)
+- **Built:** 6a to 6d. **Performance pass (6e):** 10,000 pedestrians in Node: tick mean 1.73 ms, p95 9.06 ms (target 12 ms). The slow path found is a large crowd waiting at closed gates (up to 21 s for a concert run with the gates opening 10 min before the start, against 1.4 s with 2 h); the gate search avoids those runs instead of making them faster (D-076). Profiling the dense-crowd step itself is left for later.
+- **Checks:** `npm run check` passes; the browser tests pass (12, 2 skipped: the demo recorder and the full-stack test), with the welcome card shown in all of them.
+- **Found and fixed:** the tour first covered the very queue it pointed at (it now shrinks after step 1); "95% of everyone inside by the start" can never be met on the presets (measured over on-time arrivals instead); the demo recorder hung on a click that had no timeout and recorded a seek still running (it now waits for the seek).
+- **Owner checks:** the [human] first-visit check (section 4, Phase 6) and the open checks from earlier phases (section 1).
+- **Deferred:** a faster dense-crowd step; a faster gate search on the server for shared venues (the server sweep exists, D-060); the live link in the README (waits for the owner); the VPS (4f).
+- **Known limitations:** the gate search assumes people arrive when they planned to, whatever the opening time; the welcome tour compares the venue's first two built-in scenarios, which only makes a clear point on the concert.
 
 ---
 
@@ -1314,6 +1369,35 @@ Saving a shared venue worked against the API in tests, and failed every time thr
 5. **A PUT with If-Match works in integration tests but fails through the reverse proxy. What do you check?**
    Whether something between client and server changes the ETag or the header: compression is a classic one (Caddy and nginx rewrite or weaken ETags of compressed responses). Fix it at the proxy (do not compress the API) or let the API compress itself, and test through the real proxy.
 
+
+### Phase 6: the showcase, in plain language
+
+#### Asking the question people actually have
+"How many people are inside by the start?" sounds like the right measure for gate opening, but the arrival pattern says some people come late whatever you do: on the concert presets about one in nine. A target of "95% of everyone" can then never be met, and a tool that always says "never" teaches nothing. The question an organiser has is "of the people who were here in time, how many did we get in?". So the measure divides by the people who arrived before the start, and the latecomers are reported on their own line. Choosing the denominator is a modelling decision, and it is written down (D-076).
+
+#### Searching only where it is cheap
+Opening the gates earlier never lets fewer people in by the start (the share is monotonic in the opening time, up to noise). That allows a simple search: try openings from the earliest to the latest and stop at the first miss. It matters because the cost is not uniform: a run with the gates opening late has thousands of people standing in a dense crowd at closed gates, and dense crowds are the expensive part of the simulation (about 15 times slower than a run where people walk straight in). The search spends its time on cheap runs and stops before the expensive ones. Each run also stops one minute after the start, because nothing later affects the answer. Together: 6 runs instead of 18 on the concert, and each one shorter.
+
+#### A tour that does things
+An onboarding tour can explain controls, or it can press them. Here each step is a button that does the step (jump to the busiest moment, run the comparison, open the editor), so a first-time visitor sees a result instead of reading about one. Two details made it work: the card shrinks to one line after the first step (the first version covered the queue it was pointing at), and "closed" is remembered in the browser, with a link to reopen it. Storage can be blocked (private windows): then the card simply shows again, which is harmless.
+
+#### Tests for rules, not only for features
+The specification lists nine invariants, and each needs a test someone can point to. Some were already covered many times (conservation is checked at every tick of every example). Others were only enforced indirectly: engine purity by the compiler and the linter, "assumptions are labelled" by a person looking. Phase 6 added direct tests: a scan of the engine's source (with a check that the scan itself would catch a forbidden call, so it cannot pass by reading nothing), a run with a different map image that must give the same hash, and a browser test that opens the assumptions list and records every request the page makes (none may leave the app's own origin, which is what "no paid API" means in practice).
+
+#### Interview questions (Phase 6)
+
+1. **Your metric can never reach its target because of how the inputs are defined. What do you do?**
+   Change the denominator to match the decision being made (here: people who arrived before the start), report the excluded group separately, and write the choice down so readers know what the number means.
+
+2. **How do you find the latest acceptable setting when each evaluation is expensive and the cost varies a lot?**
+   Use monotonicity: evaluate from the cheap end and stop at the first failure, cut each run as short as the question allows, and run independent scenarios in parallel. Bisection uses fewer evaluations in theory but may spend them where they are most expensive.
+
+3. **How do you test that a module never calls the clock or the network?**
+   Make it impossible to compile (no DOM or Node types), forbid it in the linter, and add a test that scans the source for forbidden names, with a self-check that the scan would catch a planted use.
+
+4. **How do you test that a web app needs no third-party service?**
+   Record every request in a browser test and assert that all go to the app's own origin; a strict Content-Security-Policy blocks the rest in production as well.
+
 ---
 
 ## 8. Reference
@@ -1354,7 +1438,8 @@ playwright.config.ts       Playwright setup (production build under the producti
 | `npm run build` then `npm run preview` | production build, served with the production security headers on http://localhost:4173 |
 | `npm test` | all unit and validation tests (Vitest), including the example runs |
 | `npm run test:e2e` | Playwright browser tests (Chromium; builds the app and serves it with `vite preview`). Run `npx playwright install chromium` once first. Not part of `npm run check`; CI runs it as a separate job |
-| `RECORD_DEMO=1 npx playwright test record-demo` | records the README demo video and screenshots into `RECORD_DEMO_DIR` (default `./demo-out`); convert to a GIF with ffmpeg. Skipped without `RECORD_DEMO=1` |
+| `RECORD_DEMO=1 npx playwright test record-demo` | records the README demo video and screenshots into `RECORD_DEMO_DIR` (default `./demo-out`); convert to a GIF with ffmpeg (below). Skipped without `RECORD_DEMO=1` |
+| `E2E_PORT=4321 npm run test:e2e` | the browser tests on another port, while a preview runs on 4173 |
 | `npx vitest run packages/examples` | only the example scenarios (about 26 s, including the car scenarios); set `EXAMPLE_RUNS_VERBOSE=1` to print their numbers and `EXAMPLE_RUNS_ONLY=cars` (or `concert`, `fair`) to run a subset |
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
 | `npm run schema:gen` | regenerate types after editing `/schema` |
@@ -1365,3 +1450,47 @@ playwright.config.ts       Playwright setup (production build under the producti
 | `dotnet test apps/api/Bottleneck.Api.slnx` | the API tests (need Docker for Testcontainers; SDK 10.0.404, see `apps/api/global.json`) |
 | `npm run api:schema:gen` / `api:schema:check` | regenerate / check the C# classes generated from `/schema` |
 | `npm run api:hashes:gen` | regenerate the expected-hash fixture after a deliberate engine change |
+
+GIF from the demo video (cut the parts to keep with `trim`, speed up with `setpts`; the times are the recording's, found from a contact sheet: `ffmpeg -i demo.webm -vf "fps=1/6,scale=256:-1,tile=6x6" -frames:v 1 sheet.png`):
+
+```bash
+ffmpeg -i demo-out/page@*.webm -filter_complex "[0:v]trim=2:8,setpts=PTS-STARTPTS[a];[0:v]trim=92:150,setpts=(PTS-STARTPTS)/5[b];[0:v]trim=184:213,setpts=(PTS-STARTPTS)/1.3[c];[a][b][c]concat=n=3:v=1[v];[v]fps=6,scale=800:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=none:diff_mode=rectangle" docs/media/demo.gif
+```
+
+---
+
+## 9. Security and threat model
+
+The spec asks for a short `docs/security.md`; it lives here (D-001, D-078). The rules themselves are decisions D-009, D-055 to D-059 and D-062; this section says what they protect against.
+
+### What there is to protect
+- **Edit keys** (whoever has one controls that venue) and **read tokens** (whoever has one sees a private venue).
+- **The server's capacity** (CPU for jobs, disk for uploads and runs, the database), on a small public machine with no logins.
+- **The integrity of results:** a run labelled as computed by the server must be one.
+- **Visitors' browsers:** nothing a venue's author writes may run as code in someone else's page.
+- **Secrets in the repository** (none should exist; the client has none by design).
+
+The static site alone (Vercel) has no server state: it stores scenarios, venues and map images only in the visitor's own browser.
+
+### Threats and what stops them
+| Threat | Defence | Where |
+|---|---|---|
+| **Cross-site scripting** steals an edit key or runs code in a viewer's page (a venue name with `<script>`, a crafted scenario) | React escapes all text; strict CSP: scripts, styles and connections from the own origin only, no `eval` (the schema validator is generated at build time), no inline scripts; `frame-ancestors 'none'`; no cookies to steal | D-009, D-033; CSP checked by the browser tests (any violation fails `smoke.spec.ts`) |
+| **Leaked links**: an edit key in logs, history, Referer or a screenshot | The secret travels after `#` (never sent to a server), is moved to `sessionStorage` and removed from the address bar; API keys only in headers; `Referrer-Policy: no-referrer`; the API and Caddy never log keys | D-056, D-058; a test scans the API log for the keys it used |
+| **Guessing or timing keys** | 256-bit random keys and tokens, only SHA-256 of the edit key stored, constant-time comparison, 401/403/404 without detail | D-056 |
+| **Lost updates** between two editors | Strong ETags and `If-Match` (428 without, 412 when changed); one of two simultaneous writes wins | D-057 |
+| **Denial of service**: floods, huge documents, endless jobs | Per-IP rate limits (client IP trusted only from Caddy), body and document size caps, per-venue counts and global quotas, one job at a time with a work budget and a per-run timeout, retention after 90 days idle | D-058, D-060 |
+| **Malicious uploads**: decompression bombs, polyglot files, metadata | Type from magic bytes; size ≤ 5 MB and ≤ 4096 px checked from the header **before** decoding; re-encoded (drops metadata); stored under random names outside the web root; served with `nosniff` and a restrictive CSP | D-059 |
+| **Invalid or hostile documents** reaching the engine | Every write validated against the JSON Schema on the server, plus checks the schema cannot express; the browser validates before running too | D-033, D-055 |
+| **Forged results**: a client claims its run came from the server | Runs sent by a browser are stored as `clientReported`; only job runs are marked trusted; the engine version is stored with every result | D-060, D-064 |
+| **A compromised container** | Every container non-root, read-only root file system, all capabilities dropped; only Caddy publishes ports; the database is on an internal network | D-062 |
+| **Lost data** | Nightly encrypted backups (database and uploads), copied off the machine; RPO 24 h, RTO target 1 h; a restore is part of the VPS checklist | D-062 |
+| **Secrets committed** | gitleaks over the whole history in CI; no keys in the client (no paid API, invariant 8) | F14, `.gitleaks.toml` |
+| **Third-party code** | Few runtime dependencies, versions pinned by the lock files, no CDN scripts (the CSP would block them) | D-008, D-030 |
+
+### Accepted risks
+- **Whoever has the edit link owns the venue.** There is no account to recover a lost key (by design, no logins).
+- **Rate limits are per IP**, so many clients behind one address share a limit, and a distributed flood is only slowed by the global quotas.
+- **Client-reported runs** are stored as the client sent them (labelled as such); they are never used as server results.
+- **Data in the browser** (scenarios, venues, map images in `localStorage`) is as safe as the visitor's browser profile.
+- **The OSM import** reads a file the user chose, in the page, with a small regular-expression reader; a hostile file can at worst produce a strange venue or a refused import (it never becomes code, and the editor validates the result).

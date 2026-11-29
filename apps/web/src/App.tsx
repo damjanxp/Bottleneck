@@ -13,6 +13,7 @@ import type { RunRecordParts } from "./sim/SimController.ts";
 import { strings } from "./strings.ts";
 import type { CompareLeadLine } from "./ui/CompareView.tsx";
 import { SimulationView } from "./ui/SimulationView.tsx";
+import { rememberWelcomeClosed, welcomeDismissed, type WelcomeActions } from "./ui/Welcome.tsx";
 import { useJobs } from "./ui/useJobs.ts";
 import { useLibrary } from "./ui/useLibrary.ts";
 import { useServer } from "./ui/useServer.ts";
@@ -169,6 +170,32 @@ export function App() {
     },
     [goTo],
   );
+
+  // First-visit tour (D-077): shown until closed (remembered in this browser), reopened from the sidebar.
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !welcomeDismissed());
+  const closeWelcome = useCallback(() => {
+    setWelcomeOpen(false);
+    rememberWelcomeClosed();
+  }, []);
+  const tourPair = choices.filter((c) => c.builtIn).slice(0, 2);
+  const welcome: WelcomeActions | null =
+    welcomeOpen && server.route.kind === "home"
+      ? {
+          compareWhat: tourPair.length === 2 ? `${tourPair[0]?.label} against ${tourPair[1]?.label}` : null,
+          onCompare: () => {
+            closeWelcome();
+            openComparison(
+              tourPair.map((c) => ({ key: c.key, label: c.label, scenario: c.scenario })),
+              1,
+            );
+          },
+          onEdit: () => {
+            closeWelcome();
+            goTo("editor");
+          },
+          onClose: closeWelcome,
+        }
+      : null;
 
   const saveWorking = (s: Scenario, intoSelected: boolean) => {
     if (!choice) return;
@@ -343,6 +370,18 @@ export function App() {
           })}
         </nav>
         <div className="mt-auto hidden flex-col gap-2 border-t border-line px-4 py-3 lg:flex">
+          {!welcomeOpen && (
+            <button
+              type="button"
+              className="text-left text-[11px] text-subtle underline underline-offset-2 hover:text-fg"
+              onClick={() => {
+                setWelcomeOpen(true);
+                goTo("simulate");
+              }}
+            >
+              {strings.welcome.reopen}
+            </button>
+          )}
           <SelfCheckLine />
           {server.status === "available" && <p className="text-[11px] text-subtle">{strings.share.footerServer}</p>}
           <a className="text-[11px] text-subtle underline underline-offset-2 hover:text-fg" href={strings.footer.sourceUrl}>
@@ -387,6 +426,7 @@ export function App() {
                 onCompare={openComparison}
                 onSaveWorking={saveWorking}
                 onSaveRun={isShared && server.access?.kind === "edit" ? saveRun : undefined}
+                welcome={welcome}
               />
             )}
             {!choice && venue && (
