@@ -8,6 +8,12 @@ test("the concert example loads, plays, and the self-check is bit-identical", as
     if (/content security policy|violates the following/i.test(m.text())) problems.push(`CSP: ${m.text()}`);
   });
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  // Invariant 8 (no paid API, no key): the whole app runs on its own origin; nothing else is called.
+  const foreign: string[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (u.protocol.startsWith("http") && u.origin !== new URL(test.info().project.use.baseURL as string).origin) foreign.push(r.url());
+  });
   await page.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (e) => {
       console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`);
@@ -43,5 +49,13 @@ test("the concert example loads, plays, and the self-check is bit-identical", as
 
   await expect(page.getByText("bit-identical to Node")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // Invariant 7: the defaults this run uses are listed and labelled "assumed".
+  const assumptions = page.locator("section", { has: page.locator("#parameters-heading") });
+  await assumptions.locator("summary").click();
+  await expect(assumptions.getByText("assumed", { exact: true }).first()).toBeVisible();
+  expect(await assumptions.getByText("assumed", { exact: true }).count()).toBeGreaterThan(5);
+
+  expect(foreign).toEqual([]);
   expect(problems).toEqual([]);
 });

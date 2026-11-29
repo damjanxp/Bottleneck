@@ -12,6 +12,7 @@ import type { LibraryEntry } from "../library/storage.ts";
 import { formatCount, formatPercent } from "../sim/format.ts";
 import { elementName } from "../sim/parameters.ts";
 import { strings } from "../strings.ts";
+import { GateOpeningCard } from "./GateOpeningCard.tsx";
 import { btn, btnPrimary, btnSmall, card, input, labelText, verdictClass, verdictSymbol } from "./styles.ts";
 
 const CompareCharts = lazy(() => import("./CompareCharts.tsx").then((m) => ({ default: m.CompareCharts })));
@@ -249,6 +250,8 @@ function Results({ run }: { run: RunState }) {
           </ul>
         </section>
       )}
+
+      <GateOpeningCard entries={run.entries} />
 
       <section className={card} aria-labelledby="compare-headline-heading">
         <h2 id="compare-headline-heading" className="text-sm font-semibold text-subtle">

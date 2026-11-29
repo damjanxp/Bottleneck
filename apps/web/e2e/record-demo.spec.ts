@@ -1,8 +1,11 @@
 /**
  * Records the README demo (docs/media/demo.gif source video and docs/media/screenshot.png).
- * Skipped unless RECORD_DEMO=1, so CI never runs it:  npm run record:demo
+ * Skipped unless RECORD_DEMO=1, so CI never runs it:  RECORD_DEMO=1 npx playwright test record-demo
  * Output goes to RECORD_DEMO_DIR (default: ./demo-out, git-ignored by being outside docs/).
- * Convert the .webm to a GIF with ffmpeg afterwards (see the README / PROJECT.md).
+ * Convert the .webm to a GIF with ffmpeg afterwards (PROJECT.md, section 8, has the command).
+ *
+ * It follows a first visit (Phase 6, D-077): the welcome tour, the busiest moment, the comparison
+ * with the gate-opening answer first, then the venue editor.
  */
 
 import { mkdirSync } from "node:fs";
@@ -14,7 +17,7 @@ const outDir = process.env.RECORD_DEMO_DIR ?? join(process.cwd(), "demo-out");
 test.skip(process.env.RECORD_DEMO !== "1", "media recording only; set RECORD_DEMO=1");
 
 test("record the README demo", async ({ browser }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(400_000);
   mkdirSync(outDir, { recursive: true });
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -22,28 +25,40 @@ test("record the README demo", async ({ browser }) => {
   });
   const page = await context.newPage();
   await page.goto("/");
+  const welcome = page.getByTestId("welcome");
+  await expect(welcome).toBeVisible();
   await expect(page.getByLabel("Event clock")).toBeVisible();
+  await page.waitForTimeout(3500);
+
+  // Step 1: the busiest moment (an exact seek: headless software WebGL is too slow to play there in real time).
+  await welcome.getByRole("button", { name: "Jump to the busiest moment" }).click({ timeout: 30_000 });
+  await expect(page.getByText(/Re-running the simulation/)).toBeHidden({ timeout: 180_000 });
   await page.waitForTimeout(1500);
-
-  // Jump to the busiest hour (an exact seek: headless software WebGL is too slow to play there in real time).
-  await page.getByRole("button", { name: "Jump to peak" }).click();
-  await page.waitForTimeout(4000);
+  await page.getByRole("button", { name: "Play", exact: true }).click({ timeout: 5000 }).catch(() => undefined);
+  await page.waitForTimeout(5000);
+  // The still for the README: the crowd at the gates, without the tour line.
+  await page.getByRole("button", { name: "Pause", exact: true }).click({ timeout: 3000 }).catch(() => undefined);
+  await welcome.evaluate((el) => ((el as HTMLElement).style.visibility = "hidden"));
   await page.screenshot({ path: join(outDir, "screenshot.png") });
-  await page.waitForTimeout(2000);
-
-  // Compare 3 vs 5 lanes.
-  await page.getByRole("tab", { name: "Compare" }).click();
+  await welcome.evaluate((el) => ((el as HTMLElement).style.visibility = ""));
   await page.waitForTimeout(1000);
-  await page.getByLabel("Scenario 1", { exact: true }).selectOption({ label: "Concert, 3 lanes" });
-  await page.getByLabel("Scenario 2", { exact: true }).selectOption({ label: "Concert, 5 lanes" });
-  await page.getByRole("button", { name: "Run comparison" }).click();
+
+  // Step 2: compare 3 vs 5 lanes; the gate-opening question comes first.
+  await welcome.getByRole("button", { name: "Compare" }).click();
   const words = page.getByRole("list", { name: "Concert, 5 lanes against Concert, 3 lanes" });
   await expect(words).toBeVisible({ timeout: 240_000 });
+  await page.waitForTimeout(2500);
+  // The gate-opening search itself takes about a minute (too long for a GIF); its card leads the page.
+  await expect(page.getByTestId("gate-opening")).toBeVisible();
+  await page.waitForTimeout(1500);
   await words.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(3500);
   await page.screenshot({ path: join(outDir, "compare.png") });
-  await page.mouse.wheel(0, 500);
-  await page.waitForTimeout(3000);
-  await page.screenshot({ path: join(outDir, "compare2.png") });
+  await page.mouse.wheel(0, 450);
+  await page.waitForTimeout(3500);
+
+  // Step 3: the venue editor.
+  await page.getByRole("tab", { name: "Edit venue" }).click();
+  await page.waitForTimeout(4000);
   await context.close(); // finalises the video
 });

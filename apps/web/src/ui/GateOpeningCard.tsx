@@ -1,0 +1,173 @@
+import { useEffect, useRef, useState } from "react";
+import { GATE_CANDIDATES, GATE_TARGETS, formatMinutes, gateRound, hasFixedStart, latestOpening, onTimeInside, searchable, type GatePoint } from "../compare/gateOpening.ts";
+import type { CompareEntry } from "../compare/plan.ts";
+import { RunPool } from "../compare/runPool.ts";
+import { venueById } from "../library/catalog.ts";
+import { formatPercent, formatWallClock } from "../sim/format.ts";
+import { strings } from "../strings.ts";
+import { btnPrimary, card, input, labelText } from "./styles.ts";
+
+const G = strings.compare.gate;
+
+interface Search {
+  target: number;
+  points: Record<number, GatePoint[]>;
+  /** Share of everyone arriving after the start, per entry (the same for every opening). */
+  late: Record<number, number>;
+  running: boolean;
+  runs: number;
+}
+
+/** E6 (D-076): the latest gate opening per scenario, computed in this browser; shown first in the comparison. */
+export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] }) {
+  const [target, setTarget] = useState<number>(0.95);
+  const [search, setSearch] = useState<Search | null>(null);
+  const pool = useRef<RunPool | null>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current++;
+      pool.current?.dispose();
+    },
+    [],
+  );
+  // A new comparison (other entries) clears the old answer.
+  const key = entries.map((e) => e.key).join("|");
+  const [lastKey, setLastKey] = useState(key);
+  if (key !== lastKey) {
+    setLastKey(key);
+    setSearch(null);
+  }
+
+  if (!entries.some((e) => hasFixedStart(e.scenario))) return null;
+
+  const start = () => {
+    pool.current?.dispose();
+    const gen = ++generation.current;
+    const t = target;
+    const points: Record<number, GatePoint[]> = {};
+    const late: Record<number, number> = {};
+    let runs = 0;
+    setSearch({ target: t, points: {}, late: {}, running: true, runs: 0 });
+    const round = (r: number, searching: Set<number>) => {
+      const jobs = gateRound(entries, searching, r);
+      if (jobs.length === 0 || gen !== generation.current) {
+        if (gen === generation.current) setSearch({ target: t, points: { ...points }, late: { ...late }, running: false, runs });
+        return;
+      }
+      const next = new Set(searching);
+      pool.current = new RunPool(jobs, (job) => venueById(job.scenario.venueId) as NonNullable<ReturnType<typeof venueById>>, {
+        onProgress: () => {},
+        onResult: (res) => {
+          const job = jobs[res.jobId];
+          if (!job || gen !== generation.current) return;
+          const share = onTimeInside(res.metrics);
+          points[job.entryIndex] = [...(points[job.entryIndex] ?? []), { minutes: job.minutes, share }];
+          late[job.entryIndex] = (res.metrics.notYetArrivedAtStart ?? 0) / Math.max(1, res.metrics.agentCount);
+          if (share < t) next.delete(job.entryIndex);
+          runs++;
+          setSearch({ target: t, points: { ...points }, late: { ...late }, running: true, runs });
+        },
+        onError: (jobId) => {
+          const job = jobs[jobId];
+          if (job) next.delete(job.entryIndex);
+        },
+        onDone: (cancelled) => {
+          if (gen !== generation.current) return;
+          if (cancelled) setSearch({ target: t, points: { ...points }, late: { ...late }, running: false, runs });
+          else round(r + 1, next);
+        },
+      });
+    };
+    round(0, searchable(entries));
+  };
+
+  const finished = search !== null && !search.running;
+  const shown = entries.map((e, i) => ({ entry: e, points: search?.points[i] ?? [], late: search?.late[i] ?? 0 })).filter((x) => x.points.length > 0);
+  const lateShare = shown[0]?.late ?? 0;
+
+  return (
+    <section className={`${card} border-accent/40`} aria-labelledby="gate-opening-heading" data-testid="gate-opening">
+      <h2 id="gate-opening-heading" className="text-base font-semibold">
+        {G.heading}
+      </h2>
+      <p className="mt-1 text-xs text-muted">{G.intro}</p>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className={labelText}>
+          {G.target}
+          <select className={input} value={target} onChange={(e) => setTarget(Number(e.target.value))} aria-label={G.target}>
+            {GATE_TARGETS.map((t) => (
+              <option key={t} value={t}>
+                {formatPercent(t)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className={btnPrimary} onClick={start} disabled={search?.running === true}>
+          {G.find}
+        </button>
+        {search?.running && (
+          <span className="text-sm text-muted" role="status">
+            {G.running(search.runs)}
+          </span>
+        )}
+      </div>
+      {finished && search && (
+        <div className="mt-3 flex flex-col gap-2">
+          <ul className="flex flex-col gap-1" aria-live="polite">
+            {shown.map(({ entry, points }) => {
+              const latest = latestOpening(points, search.target);
+              const s = entry.scenario;
+              if (latest === null) {
+                const best = Math.max(...points.map((p) => p.share));
+                return (
+                  <li key={entry.key} className="rounded-lg bg-bad-soft px-2.5 py-1.5 text-sm font-medium" data-testid="gate-answer">
+                    {G.never(entry.label, formatPercent(best, 1))}
+                  </li>
+                );
+              }
+              const clock = formatWallClock(s.timeline.referenceClock, (s.timeline.eventStart as number) - latest * 60);
+              return (
+                <li key={entry.key} className="rounded-lg bg-ok-soft px-2.5 py-1.5 text-sm font-semibold" data-testid="gate-answer">
+                  {G.answer(entry.label, formatMinutes(latest), clock)}
+                </li>
+              );
+            })}
+          </ul>
+          {lateShare > 0 && <p className="text-xs text-subtle">{G.latecomers(formatPercent(lateShare, 1))}</p>}
+          <details>
+            <summary className="cursor-pointer text-xs text-subtle">{G.tableLabel}</summary>
+            <table className="mt-1 w-full text-left text-xs tabular-nums" aria-label={G.tableLabel}>
+              <thead className="text-subtle">
+                <tr>
+                  <th className="py-1 pr-2 font-normal">{G.opening}</th>
+                  {shown.map(({ entry }) => (
+                    <th key={entry.key} className="py-1 pr-2 text-right font-normal">
+                      {entry.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {GATE_CANDIDATES.map((m) => (
+                  <tr key={m} className="border-t border-line">
+                    <td className="py-0.5 pr-2">{formatMinutes(m)}</td>
+                    {shown.map(({ entry, points }) => {
+                      const p = points.find((q) => q.minutes === m);
+                      return (
+                        <td key={entry.key} className={`py-0.5 pr-2 text-right font-mono ${p ? (p.share >= search.target ? "text-ok" : "text-bad") : "text-subtle"}`}>
+                          {p ? formatPercent(p.share, 1) : "·"}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-xs text-subtle">{G.stopNote}</p>
+          </details>
+        </div>
+      )}
+    </section>
+  );
+}

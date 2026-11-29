@@ -20,6 +20,7 @@ import { CapacityTable, ClockDisplay, Headlines, LaneTable, ParametersList, Sect
 import { BarrierTable, CarCounts, LotTable, ParkingHeadlineCard } from "./ParkingPanels.tsx";
 import { IconEyeOff, IconExit, IconFit, IconLayers, IconPause, IconPeak, IconPlay, IconRestart, IconStep } from "./icons.tsx";
 import { btn, btnGhost, btnIcon, btnPrimary, btnSmall, card, cardHint, cardTitle, overlay, select } from "./styles.ts";
+import { Welcome, type WelcomeActions } from "./Welcome.tsx";
 
 const LaneCharts = lazy(() => import("./LaneCharts.tsx").then((m) => ({ default: m.LaneCharts })));
 const LotChart = lazy(() => import("./ParkingCharts.tsx").then((m) => ({ default: m.LotChart })));
@@ -54,6 +55,8 @@ export interface SimulationViewProps {
   onSaveWorking(scenario: Scenario, intoSelected: boolean): void;
   /** Present only for a shared venue opened with its edit link: saves the finished run to the server; resolves with a message. */
   onSaveRun?: (parts: RunRecordParts) => Promise<string>;
+  /** The first-visit tour, shown over the map while present. */
+  welcome?: WelcomeActions | null;
 }
 
 /**
@@ -66,7 +69,7 @@ interface WorkingCopy {
   added: number;
 }
 
-export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun }: SimulationViewProps) {
+export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun, welcome = null }: SimulationViewProps) {
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
   const [loaded, setLoaded] = useState<LoadedInfo | null>(null);
   const [stats, setStats] = useState<StatsMessage | null>(null);
@@ -389,6 +392,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
 
         {/* Messages about the run, under the clock. */}
         <div className="pointer-events-none absolute top-[4.25rem] right-3 left-3 flex flex-col items-start gap-2">
+          {welcome && <Welcome actions={welcome} peakReady={!!loaded && seek === null} onPeak={() => loaded && controllerRef.current?.seek(loaded.peakStart)} />}
           {working && (
             <div className={`${overlay} pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-2 text-sm`} role="status">
               <span className="font-medium">
