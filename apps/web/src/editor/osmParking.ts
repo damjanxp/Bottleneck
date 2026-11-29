@@ -7,8 +7,10 @@
  *   (5 m stalls, 6 m aisle, 5 m stalls), joined by a spine along their starts;
  * - **stall rows** on both sides of every aisle, 2.5 m per stall (scaled down to the `capacity` tag
  *   when there is one);
- * - **an entry and an exit road** (one-way each, overlapping) from the nearest road to the start of
- *   the spine, with a ticket barrier on each: the only way in and out, so no car bypasses them;
+ * - **an entry road** from the nearest road to the start of the spine and **an exit road** from the
+ *   far end of the spine (or of the only aisle) to the road nearest it, one-way each, with a ticket
+ *   barrier on each: the only way in and out, so no car bypasses them, and leaving cars do not meet
+ *   arriving ones (a car park too small for two separate points uses one for both);
  * - **a walking exit** on the outline, on the side facing the rest of the venue.
  *
  * OpenStreetMap's own aisles and service roads inside the car park are dropped (they would let
@@ -81,7 +83,7 @@ function rowSpans(ring: readonly Point[], y: number): [number, number][] {
 }
 
 /** Aisles and stall rows for one outline, in venue coordinates; null if it is too small. */
-export function layoutCarPark(outline: readonly Point[]): { aisles: Point[][]; rows: { a: Point; b: Point; side: "left" | "right"; count: number }[]; spineStart: Point } | null {
+export function layoutCarPark(outline: readonly Point[]): { aisles: Point[][]; rows: { a: Point; b: Point; side: "left" | "right"; count: number }[]; spineStart: Point; spineEnd: Point } | null {
   // Local frame along the outline's longest edge.
   let ex = 1;
   let ey = 0;
@@ -132,7 +134,9 @@ export function layoutCarPark(outline: readonly Point[]): { aisles: Point[][]; r
     rows.push({ a: r2(toVenue({ x: a.x, y: a.y - ROW_OFFSET })), b: r2(toVenue({ x: b.x, y: b.y - ROW_OFFSET })), side: "left", count });
     rows.push({ a: r2(toVenue({ x: a.x, y: a.y + ROW_OFFSET })), b: r2(toVenue({ x: b.x, y: b.y + ROW_OFFSET })), side: "right", count });
   }
-  return { aisles, rows, spineStart: aisles[0]?.[0] as Point };
+  // The exit leaves from the far end: the spine's last point, or the end of the only aisle.
+  const last = aisles[aisles.length - 1] as Point[];
+  return { aisles, rows, spineStart: aisles[0]?.[0] as Point, spineEnd: last[last.length - 1] as Point };
 }
 
 /**
@@ -191,24 +195,32 @@ export function buildCarParks(parks: readonly CarParkInput[], roads: readonly Ro
       total = layout.rows.reduce((s, r) => s + r.count, 0);
     }
     stalls += total;
-    // The access: the nearest point on a kept road to the spine's start.
-    let access: { point: Point; d: number } | null = null;
-    for (const r of candidates) {
-      const near = nearestOnPolyline(r.points, layout.spineStart);
-      if (!access || near.d < access.d) access = near;
-    }
+    // The accesses: the nearest point on a kept road to the spine's start (in) and end (out).
+    const nearestRoad = (p: Point): { point: Point; d: number } | null => {
+      let best: { point: Point; d: number } | null = null;
+      for (const r of candidates) {
+        const near = nearestOnPolyline(r.points, p);
+        if (!best || near.d < best.d) best = near;
+      }
+      return best;
+    };
+    const access = nearestRoad(layout.spineStart);
     if (!access) return;
+    const s = layout.spineStart;
+    // Two separate points only when they are far enough apart to matter.
+    const apart = Math.hypot(layout.spineEnd.x - s.x, layout.spineEnd.y - s.y) >= 15;
+    const e = apart ? layout.spineEnd : s;
     const n = k + 1;
     const lotId = `car-park-${n}`;
     const entryRoad = `car-park-${n}-in`;
     const exitRoad = `car-park-${n}-out`;
     const a = r2(access.point);
-    const s = layout.spineStart;
+    const b = r2((apart ? nearestRoad(e) : null)?.point ?? access.point);
     const along = (from: Point, to: Point, t: number) => r2({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
     connectors.push({ id: entryRoad, name: `${pk.name}: way in`, points: [a, s], direction: "oneWay", laneCount: 1 });
-    connectors.push({ id: exitRoad, name: `${pk.name}: way out`, points: [s, a], direction: "oneWay", laneCount: 1 });
+    connectors.push({ id: exitRoad, name: `${pk.name}: way out`, points: [e, b], direction: "oneWay", laneCount: 1 });
     barriers.push({ id: `${lotId}-entry`, name: `${pk.name}: entry barrier`, roadId: entryRoad, position: along(a, s, 0.7), kind: "entry", laneCount: 1, serviceType: "ticket" });
-    barriers.push({ id: `${lotId}-exit`, name: `${pk.name}: exit barrier`, roadId: exitRoad, position: along(s, a, 0.3), kind: "exit", laneCount: 1, serviceType: "ticket" });
+    barriers.push({ id: `${lotId}-exit`, name: `${pk.name}: exit barrier`, roadId: exitRoad, position: along(e, b, 0.3), kind: "exit", laneCount: 1, serviceType: "ticket" });
     // Walking exit: the outline point nearest to where people are going.
     const walkingExit = r2(nearestOnPolyline([...pk.outline, pk.outline[0] as Point], focus).point);
     lots.push({

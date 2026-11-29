@@ -695,6 +695,22 @@ export const strings = {
     brush: "Brush size",
     roadLanes: "Lanes each way",
     publicRoad: "Public road",
+    lot: {
+      stalls: (n: number) => `${n} stalls`,
+      entry: "Entry barrier",
+      exit: "Exit barrier",
+      lanes: "Lanes",
+      serviceTypes: { ticket: "Ticket", plate: "Plate recognition", card: "Card or pass", payAtBarrier: "Pay at the barrier" } as Record<string, string>,
+      payment: "Drivers pay",
+      payments: { prepaid: "In advance (prepaid)", payAtBarrier: "At the exit barrier", payStation: "At pay machines on foot" } as Record<string, string>,
+      machines: "Pay machines",
+      stallChoice: "Cars park",
+      stallChoices: { nearestWalkingExit: "Nearest the walking exit", nearestEntry: "Nearest the entry" } as Record<string, string>,
+      whenFull: "When full",
+      overflows: { divert: "Send cars to another car park", queue: "Cars wait for a free stall", leave: "Cars leave" } as Record<string, string>,
+      divertTo: "Send to",
+      help: "Barriers and payment set how fast cars get in and out. Deleting a car park also removes its barriers, its way in and out, and the car sources sending cars to it.",
+    },
     tool: {
       select: "Select",
       rectangle: "Rectangle",
@@ -744,8 +760,8 @@ export const strings = {
     fixIsolated: (n: number) => `Remove ${n} island${n === 1 ? "" : "s"}`,
     osmImport: "Import OpenStreetMap",
     osmHint: "On openstreetmap.org: Export → select the area → Export, then choose the .osm file here. Roads, footways, buildings, car parks and fences come in as they are mapped.",
-    osmDone: (r: { roads: number; walkable: number; obstacles: number; gates: number; sources: number; carParks: number; stalls: number; carSources: number; width: number; height: number }) =>
-      `Imported ${r.width} × ${r.height} m: ${r.walkable} walkable area${r.walkable === 1 ? "" : "s"}, ${r.obstacles} building${r.obstacles === 1 ? "" : "s"} and obstacle${r.obstacles === 1 ? "" : "s"}, ${r.roads} road${r.roads === 1 ? "" : "s"}, ${r.gates} suggested gate${r.gates === 1 ? "" : "s"}${r.carParks ? `, ${r.carParks} car park${r.carParks === 1 ? "" : "s"} with ${r.stalls} stalls (cars come in at ${r.carSources} map edge${r.carSources === 1 ? "" : "s"})` : ""}${r.sources ? `, ${r.sources} source${r.sources === 1 ? "" : "s"} at stops` : " (no stops in the area: add sources where people arrive)"}. Add a destination, then check the gates.`,
+    osmDone: (r: { roads: number; walkable: number; obstacles: number; gates: number; sources: number; sourcesAtEdges: boolean; carParks: number; stalls: number; carSources: number; width: number; height: number }) =>
+      `Imported ${r.width} × ${r.height} m: ${r.walkable} walkable area${r.walkable === 1 ? "" : "s"}, ${r.obstacles} building${r.obstacles === 1 ? "" : "s"} and obstacle${r.obstacles === 1 ? "" : "s"}, ${r.roads} road${r.roads === 1 ? "" : "s"}, ${r.gates} suggested gate${r.gates === 1 ? "" : "s"}${r.carParks ? `, ${r.carParks} car park${r.carParks === 1 ? "" : "s"} with ${r.stalls} stalls (cars come in at ${r.carSources} map edge${r.carSources === 1 ? "" : "s"})` : ""}${r.sources ? `, ${r.sources} source${r.sources === 1 ? "" : "s"} ${r.sourcesAtEdges ? "where footways leave the map" : "at stops"}` : " (no stops in the area: add sources where people arrive)"}. Add a destination (or select a building and switch it to Destination), then check the gates.`,
     osmFailed: "Could not read that file as an OpenStreetMap export.",
     importImage: "Import map image",
     importHint: "A screenshot of an online map or a site plan (PNG or JPEG).",

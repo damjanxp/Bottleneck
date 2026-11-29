@@ -10,6 +10,7 @@
 
 import { SERVICE_TIME_PRESETS } from "@bottleneck/engine";
 import type { GateGroup, Point, Venue } from "@bottleneck/schema";
+import { deleteLot } from "./carParks.ts";
 
 export type DrawTool = "walkable" | "obstacle" | "destination" | "source" | "gate";
 
@@ -99,6 +100,7 @@ export function deleteElement(v: Venue, id: string): Venue {
   if (has(v.screeningStages)) return { ...v, screeningStages: drop(v.screeningStages), gateGroups: v.gateGroups.map((g) => (g.screeningStageId === id ? (({ screeningStageId: _drop, ...rest }) => rest)(g) : g)) };
   if (has(v.destinations)) return { ...v, destinations: drop(v.destinations) };
   if (has(v.roads ?? [])) return { ...v, roads: drop(v.roads ?? []) };
+  if (has(v.parkingLots ?? [])) return deleteLot(v, id);
   return v;
 }
 
