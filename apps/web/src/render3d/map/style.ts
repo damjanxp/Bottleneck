@@ -49,9 +49,9 @@ export function palette3D(dark: boolean): Palette3D {
   const r = ROAD_COLORS;
   return {
     ground: dark ? 0x1a2119 : 0xc3cfa9,
-    floor: dark ? 0x2a2f38 : 0xeeebe4,
+    floor: dark ? 0x2a2f38 : 0xe2ddd3,
     floorLine: dark ? 0x353b46 : 0xdcd7cc,
-    kerb: dark ? 0x3b414c : 0xb9b2a4,
+    kerb: dark ? 0x3b414c : 0xc9c4ba,
     destination: dark ? 0x17513a : 0xbfe6cf,
     destinationEdge: m.destinationEdge,
     buildingWall: dark ? 0x3a414d : m.obstacle,
@@ -70,12 +70,14 @@ export function palette3D(dark: boolean): Palette3D {
     armFailed: m.armFailed,
     selected: LANE_COLORS.selected,
     source: m.source,
-    road: dark ? r.roadDark : r.road,
-    publicRoad: dark ? r.publicRoadDark : r.publicRoad,
-    aisle: dark ? r.aisleDark : r.aisle,
-    lot: dark ? r.lotDark : r.lot,
-    lotEdge: dark ? 0x94a3b8 : 0x475569,
-    stall: dark ? 0x94a3b8 : r.stall,
+    // Asphalt tones (the 3D surfaces carry a grain texture): site roads lighter than the public
+    // road, car parks lightest, as in 2D; stall lines painted white.
+    road: dark ? r.roadDark : 0x7d838b,
+    publicRoad: dark ? r.publicRoadDark : 0x646a72,
+    aisle: dark ? r.aisleDark : 0x8d939a,
+    lot: dark ? r.lotDark : 0x9ba1a8,
+    lotEdge: dark ? 0x94a3b8 : 0xe9ecef,
+    stall: dark ? 0x94a3b8 : 0xf1f3f5,
     marking: r.marking,
     boundary: r.boundary,
     booth: dark ? 0x9ca3af : 0xe5e7eb,

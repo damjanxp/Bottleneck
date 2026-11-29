@@ -300,6 +300,11 @@ export class Batcher {
     e.geos.push(g);
   }
 
+  /** Every material defined or added so far (in order). */
+  materials(): readonly THREE.Material[] {
+    return this.order;
+  }
+
   build(group: THREE.Group): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
     for (const material of this.order) {

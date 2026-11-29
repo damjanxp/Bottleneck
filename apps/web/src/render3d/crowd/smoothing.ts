@@ -1,25 +1,82 @@
 /**
- * Visual smoothing for the 3D crowd (pure, no three.js): drawn positions ease toward the snapshot
- * target, headings ease toward the walking direction and are kept while standing.
+ * Visual smoothing for the 3D crowd (pure, no three.js): drawn positions follow the snapshots,
+ * headings ease toward the walking direction and are kept while standing.
  *
- * At ≥ 10× the shell passes no extrapolation and snapshots arrive ~20 per second, so without this
- * people would jump. Easing is exponential in real time; large jumps (a seek) and people who just
- * appeared snap instead, and a paused frame (realDt 0) shows the exact snapshot.
+ * Two ways to follow the snapshots:
+ * - below 10× the shell extrapolates (`dt` > 0): positions ease exponentially toward the
+ *   extrapolated target (`step`);
+ * - at ≥ 10× there is no extrapolation and snapshots arrive ~20 per second, each several metres
+ *   apart at 100×: positions then move linearly in real time from where they were drawn when the
+ *   snapshot arrived to the snapshot's position, over the measured interval between snapshots
+ *   (`beginSegment` + `follow`, timed by SnapshotClock). One snapshot of latency, no jumps.
+ * People who just appeared and jumps that no walker could make (a seek) snap; a paused frame
+ * (realDt 0) shows the exact snapshot.
  */
 
 /** Time constant of the position easing, real seconds. */
 export const SMOOTH_TAU = 0.08;
-/** Time constant of the heading easing, real seconds. */
+/** Time constant of the heading easing, real seconds (cars). */
 export const HEADING_TAU = 0.12;
+/** People turn more slowly: nobody snaps round 90 degrees. */
+export const PERSON_TURN_TAU = 0.28;
 /** A drawn position further than this from its target snaps (metres). */
 export const SNAP_DISTANCE = 5;
 /** Below this speed (m/s) the heading is kept. */
 export const HEADING_MIN_SPEED = 0.15;
+/** Snapshots further apart than this (simulated seconds), or going back in time, are a seek. */
+export const SEEK_SECONDS = 20;
 
 /** Easing factor for one frame: 1 when realDt is 0 (paused or first frame: show the snapshot exactly). */
 export function easeFactor(realDt: number, tau: number): number {
   if (!(realDt > 0)) return 1;
   return 1 - Math.exp(-realDt / tau);
+}
+
+/**
+ * Times snapshot arrivals in real time (the sum of realDt), so positions can be interpolated
+ * between the previous and the current snapshot.
+ */
+export class SnapshotClock {
+  /** Real seconds since the layer started (sum of realDt). */
+  now = 0;
+  /** Estimated real seconds between snapshots. */
+  interval = 0.05;
+  /** Simulated seconds between the last two snapshots. */
+  simGap = 0;
+  private arrivedAt = 0;
+  private last: unknown = null;
+  private lastTime = Number.NaN;
+
+  /**
+   * Call once per frame with the frame's snapshot. Returns "same", "next" (a new snapshot that
+   * continues playback) or "seek" (the first one, or a jump in simulated time).
+   */
+  tick(snap: { time: number } | null, realDt: number): "same" | "next" | "seek" {
+    this.now += realDt > 0 ? realDt : 0;
+    if (snap === this.last) return "same";
+    this.last = snap;
+    if (!snap) return "seek";
+    const gap = snap.time - this.lastTime;
+    this.lastTime = snap.time;
+    // It arrived during the last frame: count that frame as already elapsed.
+    const arrived = this.now - (realDt > 0 ? realDt : 0);
+    if (!(gap >= 0 && gap <= SEEK_SECONDS)) {
+      this.arrivedAt = arrived;
+      this.simGap = 0;
+      return "seek";
+    }
+    const measured = arrived - this.arrivedAt;
+    this.arrivedAt = arrived;
+    this.simGap = gap;
+    if (measured > 0) this.interval = Math.min(0.25, Math.max(1 / 120, this.interval * 0.7 + measured * 0.3));
+    return "next";
+  }
+
+  /** Progress (0..1) from the previous snapshot to the current one; 1 when paused (realDt 0). */
+  progress(realDt: number): number {
+    if (!(realDt > 0)) return 1;
+    return Math.min(1, (this.now - this.arrivedAt) / this.interval);
+  }
 }
 
 /**
@@ -31,6 +88,9 @@ export class SmoothedTracks {
   y = new Float32Array(0);
   hx = new Float32Array(0);
   hy = new Float32Array(0);
+  /** Where the entity was drawn when the current snapshot arrived (start of the linear segment). */
+  fromX = new Float32Array(0);
+  fromY = new Float32Array(0);
   /** 1 while the entity was drawn in the previous frame. */
   seen = new Uint8Array(0);
   capacity = 0;
@@ -50,15 +110,18 @@ export class SmoothedTracks {
       b.set(a);
       return b;
     };
-    this.x = grow(this.x, (l) => new Float32Array(l));
-    this.y = grow(this.y, (l) => new Float32Array(l));
-    this.hx = grow(this.hx, (l) => new Float32Array(l));
-    this.hy = grow(this.hy, (l) => new Float32Array(l));
+    const f32 = (l: number): Float32Array<ArrayBuffer> => new Float32Array(l);
+    this.x = grow(this.x, f32);
+    this.y = grow(this.y, f32);
+    this.hx = grow(this.hx, f32);
+    this.hy = grow(this.hy, f32);
+    this.fromX = grow(this.fromX, f32);
+    this.fromY = grow(this.fromY, f32);
     this.seen = grow(this.seen, (l) => new Uint8Array(l));
     this.capacity = cap;
   }
 
-  /** Forget everyone (a new run): all snap on their next frame. */
+  /** Forget everyone (a new run or a seek): all snap on their next frame. */
   reset(): void {
     this.seen.fill(0);
   }
@@ -68,22 +131,13 @@ export class SmoothedTracks {
    * (0 on a snap, so a walk cycle does not race after a seek).
    */
   step(i: number, tx: number, ty: number, k: number): number {
-    if (this.seen[i] !== 1) {
-      this.x[i] = tx;
-      this.y[i] = ty;
-      this.seen[i] = 1;
-      return 0;
-    }
+    if (this.seen[i] !== 1) return this.snap(i, tx, ty);
     const x = this.x[i] as number;
     const y = this.y[i] as number;
     const dx = tx - x;
     const dy = ty - y;
     const d2 = dx * dx + dy * dy;
-    if (d2 > this.snapDistance * this.snapDistance) {
-      this.x[i] = tx;
-      this.y[i] = ty;
-      return 0;
-    }
+    if (d2 > this.snapDistance * this.snapDistance) return this.snap(i, tx, ty);
     if (k >= 1) {
       this.x[i] = tx;
       this.y[i] = ty;
@@ -94,6 +148,41 @@ export class SmoothedTracks {
     this.x[i] = x + mx;
     this.y[i] = y + my;
     return Math.sqrt(mx * mx + my * my);
+  }
+
+  /** Starts a new linear segment for entity i at its drawn position (call when a snapshot arrives). */
+  beginSegment(i: number): void {
+    this.fromX[i] = this.x[i] as number;
+    this.fromY[i] = this.y[i] as number;
+  }
+
+  /**
+   * Places entity i at `progress` (0..1) of the way from the segment start to (tx, ty); a segment
+   * longer than `maxJump` snaps. Returns the distance moved this frame (0 on a snap).
+   */
+  follow(i: number, tx: number, ty: number, progress: number, maxJump: number): number {
+    if (this.seen[i] !== 1) return this.snap(i, tx, ty);
+    const fx = this.fromX[i] as number;
+    const fy = this.fromY[i] as number;
+    const sx = tx - fx;
+    const sy = ty - fy;
+    if (sx * sx + sy * sy > maxJump * maxJump) return this.snap(i, tx, ty);
+    const nx = fx + sx * progress;
+    const ny = fy + sy * progress;
+    const mx = nx - (this.x[i] as number);
+    const my = ny - (this.y[i] as number);
+    this.x[i] = nx;
+    this.y[i] = ny;
+    return Math.sqrt(mx * mx + my * my);
+  }
+
+  private snap(i: number, tx: number, ty: number): number {
+    this.x[i] = tx;
+    this.y[i] = ty;
+    this.fromX[i] = tx;
+    this.fromY[i] = ty;
+    this.seen[i] = 1;
+    return 0;
   }
 
   /**

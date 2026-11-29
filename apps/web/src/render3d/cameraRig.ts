@@ -7,6 +7,10 @@
  * never goes below 85° from vertical, the orbit point stays near the venue, and the zoom range
  * follows the venue's size.
  *
+ * The lens is a slightly long 40° (less wide-angle distortion at the edges, a more "filmed" look),
+ * the overview a three-quarter view from the south-south-east, and damping is gentle, so drags
+ * glide to a stop.
+ *
  * Presets move smoothly (0.8 s ease-in-out on the orbit point and the spherical offset); any drag
  * or zoom cancels them. The maths is in view/cameraMath.ts. Without a real DOM element (tests),
  * the rig works without OrbitControls.
@@ -18,6 +22,7 @@ import {
   CLOSE_DISTANCE,
   CLOSE_POLAR,
   MAX_POLAR,
+  OVERVIEW_AZIMUTH,
   OVERVIEW_POLAR,
   PRESET_SECONDS,
   TOP_POLAR,
@@ -31,7 +36,7 @@ import {
   type Pose,
 } from "./view/cameraMath.ts";
 
-const FOV = 45;
+const FOV = 40;
 const MIN_DISTANCE = 4;
 const NEAR_MIN = 0.5;
 
@@ -74,11 +79,11 @@ class OrbitRig implements CameraRig {
     const c = this.controls;
     if (c) {
       c.enableDamping = true;
-      c.dampingFactor = 0.12;
+      c.dampingFactor = 0.075;
       c.screenSpacePanning = false;
       c.zoomToCursor = true;
       c.zoomSpeed = 1.1;
-      c.rotateSpeed = 0.8;
+      c.rotateSpeed = 0.7;
       c.minPolarAngle = 0;
       c.maxPolarAngle = MAX_POLAR;
       c.minDistance = MIN_DISTANCE;
@@ -88,7 +93,7 @@ class OrbitRig implements CameraRig {
       c.addEventListener("end", this.onEnd);
       c.addEventListener("change", this.onControlsChange);
     }
-    applyPose(this.camera, this.target, 100, OVERVIEW_POLAR, 0);
+    applyPose(this.camera, this.target, 100, OVERVIEW_POLAR, OVERVIEW_AZIMUTH);
   }
 
   get userMoved(): boolean {
@@ -102,7 +107,7 @@ class OrbitRig implements CameraRig {
     this.moved = false;
     this.framing = "overview";
     const c = this.controls;
-    framePose(b, OVERVIEW_POLAR, FOV, this.camera.aspect, this.pose);
+    framePose(b, OVERVIEW_POLAR, FOV, this.camera.aspect, this.pose, OVERVIEW_AZIMUTH);
     if (c) {
       const top = framePose(b, TOP_POLAR, FOV, this.camera.aspect, newPose()).radius;
       c.maxDistance = Math.max(this.pose.radius, top) * 2.2;
@@ -131,7 +136,7 @@ class OrbitRig implements CameraRig {
       this.pose.azimuth = this.currentSpherical(this.flightStore.from).theta;
       this.framing = null;
     } else {
-      framePose(b, OVERVIEW_POLAR, FOV, aspect, this.pose);
+      framePose(b, OVERVIEW_POLAR, FOV, aspect, this.pose, OVERVIEW_AZIMUTH);
       polar = OVERVIEW_POLAR;
       this.framing = "overview";
     }
@@ -154,7 +159,8 @@ class OrbitRig implements CameraRig {
     this.camera.updateProjectionMatrix();
     // Keep the venue framed while the user has not taken over.
     if (this.bounds && !this.moved && !this.flight && this.framing) {
-      framePose(this.bounds, this.framing === "top" ? TOP_POLAR : OVERVIEW_POLAR, FOV, this.camera.aspect, this.pose);
+      const top = this.framing === "top";
+      framePose(this.bounds, top ? TOP_POLAR : OVERVIEW_POLAR, FOV, this.camera.aspect, this.pose, top ? 0 : OVERVIEW_AZIMUTH);
       this.jumpTo(this.pose);
     }
   }

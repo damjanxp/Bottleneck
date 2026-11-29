@@ -11,8 +11,14 @@ export interface GroundBounds {
   maxY: number;
 }
 
-/** Overview: 40° above the horizon, seen from the south (north stays up, as in the 2D map). */
-export const OVERVIEW_POLAR = (50 * Math.PI) / 180;
+/** Overview: 38° above the horizon, seen from the south (north stays roughly up, as in the 2D map). */
+export const OVERVIEW_POLAR = (52 * Math.PI) / 180;
+/**
+ * Overview heading: 14° east of due south. A three-quarter view shows two faces of every building
+ * and lets midday shadows (which fall north, away from a camera due south) show; it reads as
+ * depth rather than a flat plan.
+ */
+export const OVERVIEW_AZIMUTH = (14 * Math.PI) / 180;
 /** Straight down (a hair off vertical so the camera's "up" is well defined: north up). */
 export const TOP_POLAR = 1e-3;
 /** Close view of the worst queue: 35 m away, 40° above the horizon. */
@@ -93,13 +99,13 @@ export interface Pose {
 const _dir = new THREE.Vector3();
 const _corners: THREE.Vector3[] = [];
 
-/** The pose that frames the whole venue at a polar angle (azimuth 0: from the south). */
-export function framePose(b: GroundBounds, polar: number, fovDeg: number, aspect: number, out: Pose): Pose {
+/** The pose that frames the whole venue at a polar angle and heading (azimuth 0: from the south). */
+export function framePose(b: GroundBounds, polar: number, fovDeg: number, aspect: number, out: Pose, azimuth = 0): Pose {
   boundsCentre(b, out.target);
-  offsetDirection(polar, 0, _dir);
+  offsetDirection(polar, azimuth, _dir);
   out.radius = Math.max(5, fitDistance(out.target, _dir, fovDeg, aspect, boundsCorners(b, _corners)));
   out.polar = polar;
-  out.azimuth = 0;
+  out.azimuth = azimuth;
   return out;
 }
 

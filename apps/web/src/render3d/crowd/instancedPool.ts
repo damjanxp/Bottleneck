@@ -2,6 +2,9 @@
  * An InstancedMesh that grows (by doubling) when more instances are needed, with optional
  * per-instance colour and extra per-instance float attributes. The caller writes straight into the
  * typed arrays and then calls commit(count), which uploads only the used part.
+ *
+ * Optionally a second, coarser geometry (level of detail): both share the same instance
+ * attributes, and `setLowDetail` swaps which one is drawn.
  */
 
 import * as THREE from "three";
@@ -9,6 +12,8 @@ import * as THREE from "three";
 export interface PoolOptions {
   name: string;
   geometry: THREE.BufferGeometry;
+  /** A coarser geometry with the same vertex attributes (drawn when `setLowDetail(true)`). */
+  lowGeometry?: THREE.BufferGeometry;
   material: THREE.Material;
   depthMaterial?: THREE.Material;
   color?: boolean;
@@ -29,6 +34,9 @@ export class InstancedPool {
   readonly extra = new Map<string, THREE.InstancedBufferAttribute>();
   private readonly group: THREE.Group;
   private readonly opts: PoolOptions;
+  private high!: THREE.BufferGeometry;
+  private low: THREE.BufferGeometry | null = null;
+  private lowDetail = false;
 
   constructor(group: THREE.Group, opts: PoolOptions, initialCapacity = 64) {
     this.group = group;
@@ -41,11 +49,14 @@ export class InstancedPool {
     if (n <= this.capacity) return;
     let cap = this.capacity;
     while (cap < n) cap *= 2;
-    const old = this.mesh;
-    this.group.remove(old);
-    old.geometry.dispose();
-    old.dispose();
+    this.release();
     this.mesh = this.create(cap);
+  }
+
+  /** Draw the coarse geometry (when there is one). */
+  setLowDetail(low: boolean): void {
+    this.lowDetail = low;
+    this.mesh.geometry = low && this.low ? this.low : this.high;
   }
 
   /** The array of an extra attribute. */
@@ -66,22 +77,29 @@ export class InstancedPool {
   }
 
   dispose(): void {
+    this.release();
+  }
+
+  private release(): void {
     this.group.remove(this.mesh);
-    this.mesh.geometry.dispose();
+    this.high.dispose();
+    this.low?.dispose();
     this.mesh.dispose();
   }
 
   private create(cap: number): THREE.InstancedMesh {
     const o = this.opts;
-    const geometry = o.geometry.clone();
+    this.high = o.geometry.clone();
+    this.low = o.lowGeometry ? o.lowGeometry.clone() : null;
     this.extra.clear();
     for (const [name, size] of Object.entries(o.attributes ?? {})) {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * size), size);
       a.setUsage(THREE.DynamicDrawUsage);
-      geometry.setAttribute(name, a);
+      this.high.setAttribute(name, a);
+      this.low?.setAttribute(name, a);
       this.extra.set(name, a);
     }
-    const mesh = new THREE.InstancedMesh(geometry, o.material, cap);
+    const mesh = new THREE.InstancedMesh(this.lowDetail && this.low ? this.low : this.high, o.material, cap);
     mesh.name = o.name;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (o.color) {

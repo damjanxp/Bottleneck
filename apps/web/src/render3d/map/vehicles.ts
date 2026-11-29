@@ -24,12 +24,19 @@ export interface VehicleParts {
   armAngle(laneId: number): number | undefined;
 }
 
-export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, group: THREE.Group): VehicleParts {
-  const lotMat = matte(pal.lot, 5);
+/** Asphalt surface textures (world-space UVs in metres; the textures carry their own repeat). */
+export interface Asphalt {
+  map: THREE.Texture;
+  normal: THREE.Texture;
+}
+
+export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, group: THREE.Group, asphalt?: Asphalt): VehicleParts {
+  const surface = asphalt ? { map: asphalt.map, normalMap: asphalt.normal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.92 } : {};
+  const lotMat = matte(pal.lot, 5, surface);
   const lotEdgeMat = matte(pal.lotEdge, 6);
-  const aisleMat = matte(pal.aisle, 7);
-  const publicMat = matte(pal.publicRoad, 8);
-  const roadMat = matte(pal.road, 9);
+  const aisleMat = matte(pal.aisle, 7, surface);
+  const publicMat = matte(pal.publicRoad, 8, surface);
+  const roadMat = matte(pal.road, 9, surface);
   const stallMat = matte(pal.stall, 10);
   const markMat = matte(pal.marking, 11, { roughness: 0.7 });
   const boundaryMat = matte(pal.boundary, 12, { emissive: new THREE.Color(pal.boundary), emissiveIntensity: 0.2 });
@@ -38,10 +45,13 @@ export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, 
   const exitMat = matte(pal.destinationEdge, 4);
   for (const [m, name] of [
     [lotMat, "lots"],
-    [lotEdgeMat, "lot-edges"],
     [aisleMat, "aisles"],
     [publicMat, "public-roads"],
     [roadMat, "roads"],
+  ] as const)
+    batch.define(m, { receiveShadow: true, uv: asphalt !== undefined, name });
+  for (const [m, name] of [
+    [lotEdgeMat, "lot-edges"],
     [stallMat, "stall-lines"],
     [markMat, "road-markings"],
     [boundaryMat, "public-road-boundary"],
