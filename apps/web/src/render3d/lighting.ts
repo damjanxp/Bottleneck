@@ -94,6 +94,8 @@ export const buildLighting: BuildLighting = (theme) => {
     key.shadow.normalBias = Math.max(0.02, texel * 1.2);
   }
 
+  let night = 0;
+
   function apply(minutes: number): void {
     solarPosition(minutes, sun);
     lightLevels(sun.elevation, theme.dark, levels);
@@ -109,6 +111,7 @@ export const buildLighting: BuildLighting = (theme) => {
     hemi.color.setRGB(levels.hemiSky.r, levels.hemiSky.g, levels.hemiSky.b, THREE.SRGBColorSpace);
     hemi.groundColor.setRGB(levels.hemiGround.r, levels.hemiGround.g, levels.hemiGround.b, THREE.SRGBColorSpace);
     lamps.intensity = levels.lampIntensity;
+    night = Math.min(1, Math.max(0, levels.lampIntensity / 0.75));
     placeKey();
   }
 
@@ -133,6 +136,9 @@ export const buildLighting: BuildLighting = (theme) => {
 
   const l: Lighting = {
     group,
+    get night() {
+      return night;
+    },
     attach(scene, bounds) {
       attachedScene = scene;
       setBounds(bounds);

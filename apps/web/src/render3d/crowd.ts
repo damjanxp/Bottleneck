@@ -114,6 +114,10 @@ class Crowd implements CrowdLayer {
     });
   }
 
+  setLanes(): void {
+    // Facing the lane: added with the realistic people (D-080).
+  }
+
   setViewScale(people: number, cars: number): void {
     this.viewScale = Math.max(1, people);
     this.carViewScale = Math.max(1, cars);

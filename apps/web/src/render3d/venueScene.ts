@@ -174,6 +174,7 @@ export const buildVenueScene: BuildVenueScene = (input) => {
     group,
     bounds,
     setLaneStates: (states) => laneParts.setStates(states),
+    setNight: () => {},
     setBarrierStates: (states) => vehicles?.setBarrierStates(states),
     setSelectedLane: (laneId) => laneParts.setSelected(laneId),
     pickLane: (ray) => laneParts.pick(ray),

@@ -117,6 +117,7 @@ export class Venue3DRenderer {
     this.scene.add(vs.group);
     vs.setLaneStates(this.laneStates);
     this.crowd.setCarLength(vehicleLayout?.carLength ?? 4.5);
+    this.crowd.setLanes(lanes);
     this.lighting.attach(this.scene, vs.bounds);
     this.rig.fit(vs.bounds);
     this.updateTimeOfDay();
@@ -290,6 +291,7 @@ export class Venue3DRenderer {
   private updateTimeOfDay(): void {
     const t = this.snapshot?.time ?? 0;
     this.lighting.setTimeOfDay((((this.referenceMinutes + t / 60) % 1440) + 1440) % 1440);
+    this.venueScene?.setNight(this.lighting.night);
   }
 
   private requestFrame(): void {
