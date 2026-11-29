@@ -138,9 +138,14 @@ export function pointInRing(ring: readonly Point[], p: Point): boolean {
   return inside;
 }
 
-/** The topmost polygon element under p: obstacles and destinations above walkable areas, later drawn above earlier. */
+/** The topmost polygon element under p: obstacles, destinations, then car parks above walkable areas, later drawn above earlier. */
 export function elementAt(v: Venue, p: Point): string | null {
-  for (const list of [v.obstacles.map((e) => ({ id: e.id, r: e.polygon.outer })), v.destinations.map((e) => ({ id: e.id, r: e.area.outer })), v.walkableAreas.map((e) => ({ id: e.id, r: e.polygon.outer }))]) {
+  for (const list of [
+    v.obstacles.map((e) => ({ id: e.id, r: e.polygon.outer })),
+    v.destinations.map((e) => ({ id: e.id, r: e.area.outer })),
+    (v.parkingLots ?? []).map((e) => ({ id: e.id, r: e.outline.outer })),
+    v.walkableAreas.map((e) => ({ id: e.id, r: e.polygon.outer })),
+  ]) {
     for (let k = list.length - 1; k >= 0; k--) {
       const e = list[k] as { id: string; r: Point[] };
       if (pointInRing(e.r, p)) return e.id;

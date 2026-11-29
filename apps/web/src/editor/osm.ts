@@ -12,7 +12,8 @@
  *   that roads separate);
  * - where a footway or a driveway crosses a fence (or at a mapped gate or entrance), a gate group
  *   is suggested, with the fence left open there;
- * - public-transport stops become sources.
+ * - public-transport stops become sources; with no stop in the box, people walk in where footways
+ *   and sidewalks leave the map (D-075).
  *
  * Everything is clipped to the export's bounding box. Venue coordinates: metres, x east, y south,
  * the box's north-west corner at (0, 0). Pure: XML text in, venue out (a small regex reader; OSM
@@ -203,7 +204,7 @@ const name120 = (s: string) => s.slice(0, 120);
 
 export interface OsmImport {
   venue: Venue;
-  report: { roads: number; walkable: number; obstacles: number; gates: number; sources: number; footways: number; buildings: number; carParks: number; stalls: number; carSources: number; width: number; height: number };
+  report: { roads: number; walkable: number; obstacles: number; gates: number; sources: number; sourcesAtEdges: boolean; footways: number; buildings: number; carParks: number; stalls: number; carSources: number; width: number; height: number };
 }
 
 export interface OsmOptions {
@@ -377,6 +378,63 @@ export function osmToVenue(osm: OsmData, options: OsmOptions): OsmImport {
     if (stopPts.some((s) => Math.hypot(s.p.x - p.x, s.p.y - p.y) < 25)) continue;
     stopPts.push({ p, name: name120(n.tags.name ?? "Public transport stop") });
   }
+  // No stop in the box: people walk in where footways and sidewalks leave the map (at most 6
+  // places, 40 m apart), on walkable ground just inside the edge.
+  const stopsInBox = stopPts.length;
+  if (stopPts.length === 0) {
+    const walkableAt = (p: Point) => {
+      const i = Math.floor((p.x - g.x0) / g.cell);
+      const j = Math.floor((p.y - g.y0) / g.cell);
+      return i >= 0 && j >= 0 && i < g.w && j < g.h && g.data[j * g.w + i] === 1;
+    };
+    const edgeDist = (p: Point) => Math.min(p.x, p.y, box.w - p.x, box.h - p.y);
+    for (const f of of("path")) {
+      for (const line of f.lines) {
+        for (const [end, next] of [
+          [line[0], line[1]],
+          [line[line.length - 1], line[line.length - 2]],
+        ] as [Point | undefined, Point | undefined][]) {
+          if (!end || !next || edgeDist(end) > 1) continue;
+          const l = Math.hypot(next.x - end.x, next.y - end.y) || 1;
+          const inside = { x: end.x + ((next.x - end.x) / l) * Math.min(2, l / 2), y: end.y + ((next.y - end.y) / l) * Math.min(2, l / 2) };
+          if (!walkableAt(inside) || stopPts.some((s) => Math.hypot(s.p.x - inside.x, s.p.y - inside.y) < 40)) continue;
+          stopPts.push({ p: inside, name: name120(`${f.tags.name ?? (f.tags.footway === "sidewalk" ? "Sidewalk" : "Footway")} (edge of the map)`) });
+        }
+      }
+    }
+    // Keep only the places connected on foot to the gates (or, without gates, to the largest walkable part).
+    const label = new Int32Array(g.w * g.h).fill(-1);
+    const sizes: number[] = [];
+    for (let start = 0; start < label.length; start++) {
+      if (g.data[start] !== 1 || label[start] !== -1) continue;
+      const id = sizes.length;
+      let n = 0;
+      const stack = [start];
+      label[start] = id;
+      while (stack.length) {
+        const c = stack.pop() as number;
+        n++;
+        const ci = c % g.w;
+        for (const d of [ci > 0 ? c - 1 : -1, ci < g.w - 1 ? c + 1 : -1, c - g.w, c + g.w]) {
+          if (d >= 0 && d < label.length && g.data[d] === 1 && label[d] === -1) {
+            label[d] = id;
+            stack.push(d);
+          }
+        }
+      }
+      sizes.push(n);
+    }
+    const labelAt = (p: Point) => {
+      const i = Math.floor((p.x - g.x0) / g.cell);
+      const j = Math.floor((p.y - g.y0) / g.cell);
+      return i >= 0 && j >= 0 && i < g.w && j < g.h ? (label[j * g.w + i] as number) : -1;
+    };
+    const wanted = new Set(gates.map((gt) => labelAt(gt.p)).filter((l) => l >= 0));
+    if (wanted.size === 0 && sizes.length) wanted.add(sizes.indexOf(Math.max(...sizes)));
+    const keep = stopPts.filter((s) => wanted.has(labelAt(s.p)));
+    stopPts.length = 0;
+    stopPts.push(...keep.slice(0, 6));
+  }
   const share = stopPts.length ? Math.floor(10000 / stopPts.length) / 10000 : 0;
 
   const site = of("site")[0];
@@ -410,6 +468,7 @@ export function osmToVenue(osm: OsmData, options: OsmOptions): OsmImport {
       obstacles: obstacles.length,
       gates: venue.gateGroups.length,
       sources: venue.sources.length,
+      sourcesAtEdges: stopsInBox === 0 && venue.sources.length > 0,
       footways: of("path").length + of("crossing").length,
       buildings: of("building").length,
       carParks: carParks.lots.length,

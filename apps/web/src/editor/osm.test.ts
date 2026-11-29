@@ -10,6 +10,9 @@ import { checkVenue } from "./venueChecks.ts";
 import { createRun, type Run } from "@bottleneck/engine";
 import type { Scenario } from "@bottleneck/schema";
 import { layoutCarPark } from "./osmParking.ts";
+import { setOverflow, setPaymentMode, updateLotBarriers } from "./carParks.ts";
+import { deleteElement } from "./edits.ts";
+import { elementAt } from "./shapes.ts";
 
 const source = buildScenarioValidatorSource({ "common.schema.json": commonSchema as object, "scenario.schema.json": scenarioSchema as object, "venue.schema.json": venueSchema as object });
 const standalone = new Function(`${source.replace(/export const (validateScenario|validateVenue)/g, "const $1")}\nreturn validateVenue;`)() as ((d: unknown) => boolean) & { errors?: SchemaError[] | null };
@@ -161,11 +164,103 @@ describe("car parks from OpenStreetMap", () => {
     expect(lotReport?.emptyAt).not.toBeNull();
   });
 
+  it("the way out leaves from the far end of the aisle, apart from the way in", () => {
+    const roadIn = venue.roads?.find((r) => r.id === "car-park-1-in");
+    const roadOut = venue.roads?.find((r) => r.id === "car-park-1-out");
+    const inEnd = roadIn?.points[roadIn.points.length - 1];
+    const outStart = roadOut?.points[0];
+    expect(Math.hypot((inEnd?.x ?? 0) - (outStart?.x ?? 0), (inEnd?.y ?? 0) - (outStart?.y ?? 0))).toBeGreaterThan(25);
+  });
+
   it("a long, slanted car park gets several aisles joined by a spine", () => {
     const outline = [ { x: 0, y: 0 }, { x: 80, y: 40 }, { x: 60, y: 80 }, { x: -20, y: 40 } ];
     const l = layoutCarPark(outline);
     expect(l).not.toBeNull();
     expect(l?.aisles.length).toBeGreaterThanOrEqual(3); // at least two aisles and the spine
     expect(l?.rows.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("car park settings in the editor (D-075)", () => {
+  const { venue } = osmToVenue(parseOsm(OSM), { id: "osm-test" });
+  const withHall: Venue = { ...venue, destinations: [{ id: "hall", name: "Hall entrance", area: { outer: [ { x: 85, y: 18 }, { x: 125, y: 18 }, { x: 125, y: 48 }, { x: 85, y: 48 } ] } }] };
+  const scenario: Scenario = {
+    schemaVersion: 1,
+    venueId: "osm-test",
+    name: "Small fair with cars",
+    eventType: "concert",
+    timeline: { referenceClock: "20:00", gatesOpen: -3600, eventStart: 0, eventEnd: 3600, horizon: 10800 },
+    attendance: 40,
+    carShare: 1,
+    arrivals: { preset: "concert" },
+    departures: { preset: "concert" },
+    seed: 1,
+  };
+  const runToEnd = (v: Venue) => {
+    const run: Run = createRun(v, scenario);
+    while (!run.done) run.step();
+    return run.metrics();
+  };
+
+  it("changes the entry barriers' kind and lanes, and drops settings that belong to the old kind", () => {
+    const v = updateLotBarriers(withHall, "car-park-1", "entry", { serviceType: "plate", laneCount: 2 });
+    const entry = v.vehicleBarriers?.find((b) => b.id === "car-park-1-entry");
+    expect(entry?.serviceType).toBe("plate");
+    expect(entry?.laneCount).toBe(2);
+    expect(v.vehicleBarriers?.find((b) => b.id === "car-park-1-exit")?.serviceType).toBe("ticket");
+    expect(validateVenue(v).errors).toEqual([]);
+    expect(runToEnd(v).deadlock).toBe(false);
+  });
+
+  it("pay machines: choosing them adds a pay station by the walking exit, drivers pay there and the lot still empties", () => {
+    const v = setPaymentMode(withHall, "car-park-1", "payStation");
+    const lot = v.parkingLots?.[0];
+    expect(lot?.paymentMode).toBe("payStation");
+    expect(lot?.payStation?.laneCount).toBe(2);
+    expect(validateVenue(v).errors).toEqual([]);
+    expect(checkVenue(v, validateVenue).filter((p) => p.severity === "error")).toEqual([]);
+    const m = runToEnd(v);
+    expect(m.deadlock).toBe(false);
+    expect(m.parking?.lots[0]?.emptyAt).not.toBeNull();
+    const paid = m.lanes.filter((l) => l.elementKind === "payStation").reduce((n, l) => n + l.metrics.served, 0);
+    expect(paid).toBeGreaterThan(0);
+    // Switching back keeps the machines for later but stops using them.
+    expect(setPaymentMode(v, "car-park-1", "prepaid").parkingLots?.[0]?.payStation).toBeDefined();
+  });
+
+  it("overflow: divert needs another car park, otherwise cars leave", () => {
+    expect(setOverflow(withHall, "car-park-1", "divert").parkingLots?.[0]?.overflow).toEqual({ rule: "leave" });
+    expect(setOverflow(withHall, "car-park-1", "queue").parkingLots?.[0]?.overflow).toEqual({ rule: "queue" });
+  });
+
+  it("deleting a car park removes its barriers, its way in and out and its car sources, and stays valid", () => {
+    const v = deleteElement(withHall, "car-park-1");
+    expect(v.parkingLots).toEqual([]);
+    expect(v.vehicleBarriers).toEqual([]);
+    expect(v.roads?.some((r) => r.id.startsWith("car-park-1-"))).toBe(false);
+    expect(v.vehicleSources).toEqual([]);
+    expect(v.roads?.length).toBe((withHall.roads?.length ?? 0) - 2);
+  });
+
+  it("a click on the car park selects it rather than the walkable ground under it", () => {
+    const lot = withHall.parkingLots?.[0];
+    const c = lot?.outline.outer.reduce((s, p) => ({ x: s.x + p.x / 4, y: s.y + p.y / 4 }), { x: 0, y: 0 }) ?? { x: 0, y: 0 };
+    expect(elementAt(withHall, c)).toBe("car-park-1");
+  });
+});
+
+describe("sources without a public-transport stop (D-075)", () => {
+  // The same fair without its tram stop: people walk in along the sidewalk from both edges.
+  const noStop = OSM.replace(/<node id="\d+"[^>]*><tag k="railway" v="tram_stop"\/><tag k="name" v="Sajam"\/><\/node>/, "");
+  const { venue } = osmToVenue(parseOsm(noStop), { id: "osm-test" });
+
+  it("puts a source where the sidewalk leaves the map on each side, connected to the gate", () => {
+    expect(noStop).not.toContain("tram_stop");
+    const xs = venue.sources.map((s) => Math.round(s.position.x)).sort((a, b) => a - b);
+    expect(xs).toEqual([2, 198]);
+    expect(venue.sources.every((s) => Math.abs(s.position.y - 102) < 0.5)).toBe(true);
+    expect(venue.sources.reduce((n, s) => n + s.share, 0)).toBeCloseTo(1, 6);
+    const withHall: Venue = { ...venue, destinations: [{ id: "hall", name: "Hall entrance", area: { outer: [ { x: 85, y: 18 }, { x: 125, y: 18 }, { x: 125, y: 48 }, { x: 85, y: 48 } ] } }] };
+    expect(checkVenue(withHall, validateVenue).filter((p) => p.severity === "error")).toEqual([]);
   });
 });

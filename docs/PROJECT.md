@@ -19,13 +19,13 @@ The specification it builds on lives next to it: [spec/Bottleneck-specification-
 
 ## 1. Status
 
-_Last updated: 2026-11-15_
+_Last updated: 2026-11-29_
 
 | | |
 |---|---|
-| **Current phase** | Phase 5: venue editor, **core done and merged** (its checklist passes and CI is green; drawing roads and car parks and storing map images are left). Phase 4's VPS deployment (4f) waits for the owner. Next: Phase 6, the showcase. |
-| **Done** | Phases 0–3, Phase 4 (4a–4e) and Phase 5 (5a–5c) are merged into `main` and pushed (CI green on all four jobs); Vercel deploys `main` (static, without the server). |
-| **Git state** | `main`: everything through Phase 5, pushed. `phase-4`, `phase-4-frontend-wip` and `phase-5` are merged and can be deleted. |
+| **Current phase** | Phase 5 extras: the editor after the redesign. The owner approved the redesign and the OpenStreetMap import on 2026-11-29; `redesign-1` (redesign rounds 1–4, D-069 to D-072, and OSM import with car parks, D-073, D-074) is merged into `main`. Car park settings in the editor, separate car park entry and exit, and walking sources at the map's edge followed (D-075). Phase 4's VPS deployment (4f) waits for the owner. Next: Phase 6, the showcase. |
+| **Done** | Phases 0–3, Phase 4 (4a–4e), Phase 5 (5a–5c), the redesign and the OSM import are merged into `main`; Vercel deploys `main` (static, without the server). |
+| **Git state** | `main`: everything above. `phase-4`, `phase-4-frontend-wip`, `phase-5` and `redesign-1` are merged and can be deleted. |
 | **Live demo** | Vercel (the owner imported the repository on 2026-11-11); every push to `main` deploys. The server part runs only with Docker Compose (`npm run stack:up`) until there is a VPS. |
 | **CI** | GitHub Actions: `check` (schema check, lint, typecheck, unit and validation tests, build), `secrets` (gitleaks over the whole history), `e2e` (Playwright, Chromium) and `api` (.NET tests with Testcontainers and the real sidecar) |
 | **How the work is done** | Work is orchestrated with subagents: the main agent plans and reviews, and subagents do focused pieces (code, tests, docs). Everything lands on a `phase-N` branch and passes `npm run check` before merging. |
@@ -54,7 +54,12 @@ _Last updated: 2026-11-15_
 - **Venue editor** ("Edit venue" tab): draw walkable areas, obstacles, sources, gate lines and destinations on an SVG canvas over a calibrated map image; undo/redo; checks in plain sentences, including walking reachability computed by the engine (D-065, D-066); save in the browser as "my venue", or back to the server for a shared venue with the edit link (D-067).
 - **Fix:** Caddy no longer compresses API responses, which had broken every If-Match through the deployed stack (D-068).
 
-**Still open:** the VPS deployment (4f), the Phase 5 extras (roads and car parks in the editor, stored map images), and the owner's [human] checks (below).
+**What exists after the redesign and the OSM import** (merged to `main` on 2026-11-29):
+- **A map-first interface** (D-069 to D-072): a floor-plan map, a playback bar, an inspector with the answer first, design tokens with light and dark themes; an editor with shapes, painting, roads, map-screenshot tracing and detection, problems marked on the map.
+- **OpenStreetMap import** (D-073, D-074): an `.osm` export becomes a venue with roads, buildings, walkable ground, suggested gates, sources, and working car parks with stalls, barriers and car sources.
+- **Car parks in the editor** (D-075): select a car park to set its barriers (kind, lanes), where drivers pay (pay machines are placed by the walking exit), which stall cars take and what happens when it is full; deleting one removes its barriers and its way in and out. Imported car parks get a way out apart from the way in. Without a stop in the box, people walk in where footways leave the map.
+
+**Still open:** the VPS deployment (4f), stored map images on the server, and the owner's [human] checks (below).
 
 ### What the owner needs to do now
 
@@ -640,7 +645,19 @@ apps/web/src/validation/buildValidator.ts` from `/schema/common` and `/schema/sc
   - **Car sources** where public roads leave the map, split per reachable car park with shares in proportion to its stalls (a source without a lot sends every car to the single quickest car park). **Overflow:** a full car park diverts to the largest other one (once).
   - The editor draws car parks (outline, aisles, every stall, the walking exit), barriers (green entry, red exit) and car sources on a new "Car parks" layer.
 - **Alternatives:** keeping OSM's aisles (they connect to the service roads around the car park, so cars would bypass the barriers); one source per map edge without lots (all cars went to one car park in the first try: 70 parked, 283 turned away).
-- **Consequences:** On the owner's Belgrade Fair export: 4 car parks with 70, 180, 162 and 12 stalls (424); a 2,000-person concert with 35% by car (353 cars) parks every car (42, 157, 142, 12; 3 diverted, none turned away), the car parks are empty 48 to 50 minutes after the event, no deadlock, everyone reaches the hall. The generated layout ignores how the real car park is striped; entry and exit share one access point; barrier kinds and payment are defaults (ticket, prepaid) to be edited. Tests: `editor/osm.test.ts` (a 40 × 20 m car park: 26 stalls, barriers, sources; a run where the lot fills, 3 cars are turned away and it empties after the event; a slanted car park with several aisles and a spine).
+- **Consequences:** On the owner's Belgrade Fair export: 4 car parks with 70, 180, 162 and 12 stalls (424); a 2,000-person concert with 35% by car (353 cars) parks every car (42, 157, 142, 12; 3 diverted, none turned away), the car parks are empty 48 to 50 minutes after the event, no deadlock, everyone reaches the hall. The generated layout ignores how the real car park is striped; entry and exit share one access point (separated in D-075); barrier kinds and payment are defaults (ticket, prepaid), editable since D-075. Tests: `editor/osm.test.ts` (a 40 × 20 m car park: 26 stalls, barriers, sources; a run where the lot fills, 3 cars are turned away and it empties after the event; a slanted car park with several aisles and a spine).
+
+
+### D-075 Car park settings in the editor, a separate way out, walking sources at the map's edge
+- **Context:** After D-074 a car park's barriers, payment and overflow could only be changed in the JSON; entry and exit shared one point on the road, so leaving cars met arriving ones; the owner's Belgrade Fair export has no stop inside the box, so the import gave no pedestrian source and nobody walked in.
+- **Decision:**
+  - **Car park panel** (`editor/carParks.ts`, `ui/CarParkPanel.tsx`): clicking a car park on the map (it now wins over the walkable ground under it) or in the list shows its stall count and: entry and exit barrier kind (ticket, plate recognition, card or pass, pay at the barrier) and lanes (1–8; all entry or all exit barriers of the lot change together; a kind change drops a service time or misread setting that belonged to the old kind); where drivers pay (prepaid, at the exit barrier, at pay machines on foot); which stall cars take; what happens when it is full (send to another car park, chosen from a list; wait; leave). Choosing pay machines adds a pay station with 2 machines on a 6 m line 5 m outside the walking exit, facing the car park, drawn in violet; switching away keeps it but stops using it.
+  - **Deleting a car park** removes its barriers, the roads only those barriers stand on (its way in and out), the car sources that send cars to it, and turns "send to this car park" in other car parks into "leave". One undo step brings it all back.
+  - **A separate way out** (`osmParking.ts`): the exit road leaves from the far end of the spine (or of the only aisle) to the road nearest that end; when the two ends are under 15 m apart they share one point as before.
+  - **Walking sources at the map's edge** (`osm.ts`): when no public-transport stop lies in the box, a source is placed 2 m inside the map where a footway, path or sidewalk leaves it (at most 6, 40 m apart, equal shares), but only where that ground is connected on foot to a suggested gate (or, without gates, to the largest walkable part), found by labelling the walkable grid.
+  - The destination still has to be chosen: select a building and switch its kind to Destination (the import message now says so).
+- **Alternatives:** Editing each barrier on its own (a car park's barriers almost always work alike; the schema still allows different ones); importing OSM `entrance` nodes as destinations (the owner's file has one entrance node, on no hall); edge sources everywhere, even when cut off (two of the owner's six edge footways cannot reach the gates).
+- **Consequences:** On the owner's file: 5 walking sources; with Hala 1A as the destination, a 2,000-person concert with 35% by car runs with nobody unreachable, everyone reaching the hall, every car parked (42, 157, 142, 12; none turned away) and the car parks empty 48 to 62 minutes after the event. Tests: `osm.test.ts` (the way out apart from the way in; plate barriers with two lanes, still valid and running; pay machines placed, valid, used by drivers, and the lot empties; overflow without another car park; deleting a car park; clicking selects the car park; edge sources on both sides of the sidewalk, connected), `e2e/editor-osm.spec.ts` (select an imported car park, change entry and payment, delete and undo).
 
 ---
 

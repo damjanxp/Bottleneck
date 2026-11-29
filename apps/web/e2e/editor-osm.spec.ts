@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 
 const lat = (m: number) => 45 + m / 110574;
 const lon = (m: number) => 20 + m / (Math.cos((45 * Math.PI) / 180) * 111320);
-function smallFair(): string {
+function smallFair(carPark = false): string {
   let id = 0;
   const nodes: string[] = [];
   const node = (x: number, y: number, tags = "") => {
@@ -25,6 +25,7 @@ function smallFair(): string {
   const sidewalk = [node(0, 28), node(200, 28)];
   const crossing = [node(100, 12), node(100, 28)];
   node(100, 8, '<tag k="railway" v="tram_stop"/><tag k="name" v="Sajam"/>');
+  const lot = [node(140, 50), node(180, 50), node(180, 70), node(140, 70)];
   const ways = [
     way(1, road, { highway: "primary", name: "Bulevar", lanes: "4" }),
     way(2, [...site, site[0] as number], { landuse: "commercial", amenity: "exhibition_centre", name: "Small fair" }),
@@ -33,6 +34,7 @@ function smallFair(): string {
     way(5, foot, { highway: "footway" }),
     way(6, sidewalk, { highway: "footway", footway: "sidewalk" }),
     way(7, crossing, { highway: "footway", footway: "crossing" }),
+    ...(carPark ? [way(8, [...lot, lot[0] as number], { amenity: "parking", name: "North car park" })] : []),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?><osm version="0.6"><bounds minlat="${lat(0)}" minlon="${lon(0)}" maxlat="${lat(130)}" maxlon="${lon(200)}"/>${nodes.join("")}${ways.join("")}</osm>`;
 }
@@ -53,5 +55,30 @@ test("[test] import an OpenStreetMap export into the venue editor", async ({ pag
   // Undo restores the drawing from before the import.
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByLabel("Venue name")).toHaveValue("My venue");
+  expect(errors).toEqual([]);
+});
+
+test("[test] a car park from OpenStreetMap: select it and change its barriers and payment (D-075)", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Edit venue" }).click();
+  await page.getByLabel("Import OpenStreetMap").setInputFiles({ name: "fair.osm", mimeType: "application/xml", buffer: Buffer.from(smallFair(true)) });
+  await expect(page.getByText(/1 car park with 26 stalls/)).toBeVisible();
+  await page.getByLabel("Car park car-park-1").click();
+  const panel = page.getByTestId("car-park-settings");
+  await expect(panel).toContainText("26 stalls");
+  await panel.getByLabel("Entry barrier", { exact: true }).selectOption("plate");
+  await panel.getByLabel("Drivers pay", { exact: true }).selectOption("payStation");
+  await expect(panel.getByLabel("Pay machines", { exact: true })).toHaveValue("2");
+  await expect(panel.getByLabel("When full", { exact: true })).toHaveValue("leave");
+  await expect(page.getByTestId("venue-problems")).not.toContainText("pay");
+  // Delete takes the barriers and the way in and out with it; undo brings them back.
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByLabel("Car park car-park-1")).toHaveCount(0);
+  await expect(page.getByLabel(/^Road car-park-1-/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByLabel("Car park car-park-1")).toHaveCount(1);
+  await expect(page.getByLabel(/^Road car-park-1-/)).toHaveCount(2);
   expect(errors).toEqual([]);
 });

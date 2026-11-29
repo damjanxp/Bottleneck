@@ -15,6 +15,7 @@ import type { SchemaValidator } from "../library/validate.ts";
 import { browserStore, downscaledSize, loadVenueImage, removeVenueImage, saveVenueImage } from "../library/venueImages.ts";
 import { strings } from "../strings.ts";
 import { loadVenueValidator } from "../validation/loadValidator.ts";
+import { CarParkPanel } from "./CarParkPanel.tsx";
 import { InfoTip } from "./icons.tsx";
 import { centroidOf } from "../editor/geometry.ts";
 import { btn, btnGhost, btnPrimary, btnSmall, card, cardTitle, input, labelText, overlay, select } from "./styles.ts";
@@ -794,12 +795,17 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
           {show("parking") &&
             (venue.parkingLots ?? []).map((l) => (
               <g key={l.id}>
-                <path d={polyPath(l.outline)} fill="#fde68a" fillOpacity={0.55} stroke="#b45309" strokeWidth={stroke * 1.8} strokeDasharray={`${stroke * 6} ${stroke * 3}`} />
+                <path d={polyPath(l.outline)} fill="#fde68a" fillOpacity={0.55} stroke={selected === l.id ? "#f59e0b" : "#b45309"} strokeWidth={stroke * (selected === l.id ? 3.5 : 1.8)} strokeDasharray={selected === l.id ? undefined : `${stroke * 6} ${stroke * 3}`} />
                 {l.aisles.map((a, k) => (
                   <path key={k} d={linePath(a.points)} fill="none" stroke="#9ca3af" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.85} />
                 ))}
                 {(l.stallRows ?? []).flatMap((r, k) => stallRects(r).map((q, j) => <polygon key={`${k}-${j}`} points={pts(q)} fill="#fffbeb" stroke="#92400e" strokeWidth={stroke * 0.6} />))}
                 <circle cx={l.walkingExit.x} cy={l.walkingExit.y} r={stroke * 5} fill="#0d9488" stroke="#fff" strokeWidth={stroke} />
+                {l.payStation && l.paymentMode === "payStation" && (
+                  <line x1={l.payStation.line.a.x} y1={l.payStation.line.a.y} x2={l.payStation.line.b.x} y2={l.payStation.line.b.y} stroke="#7c3aed" strokeWidth={stroke * 4} strokeLinecap="round">
+                    <title>{l.payStation.name}</title>
+                  </line>
+                )}
               </g>
             ))}
           {show("parking") &&
@@ -1069,6 +1075,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                   <input className={`${input} w-20`} type="number" min={1} max={64} disabled={readOnly} value={gateSel.laneCount} onChange={(e) => setLanes(gateSel.id, e.target.value)} />
                 </label>
               )}
+              {selRow.list === "parkingLots" && <CarParkPanel venue={venue} lotId={selRow.id} readOnly={readOnly} edit={edit} />}
               {roadSel && (
                 <div className="flex flex-wrap items-end gap-3">
                   <label className={labelText}>
@@ -1085,7 +1092,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 <button
                   type="button"
                   className={btnSmall}
-                  disabled={readOnly || !!roadSel}
+                  disabled={readOnly || !!roadSel || selRow.list === "parkingLots"}
                   onClick={() => {
                     const r = duplicateElement(venue, selRow.id);
                     if (r) {
