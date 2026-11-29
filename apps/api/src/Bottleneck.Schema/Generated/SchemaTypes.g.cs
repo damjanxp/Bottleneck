@@ -354,6 +354,12 @@ namespace Bottleneck.Schema.Generated
         [System.Text.Json.Serialization.JsonPropertyName("polygon")]
         public Polygon Polygon { get; set; } = new Polygon();
 
+        /// <summary>
+        /// Display only: how tall it is drawn in the 3D view, in metres (from OpenStreetMap when mapped). The simulation ignores it.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonPropertyName("height")]
+        public double? Height { get; set; } = default!;
+
     }
 
     /// <summary>

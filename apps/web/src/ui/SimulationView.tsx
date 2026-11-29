@@ -5,7 +5,8 @@ import type { CompareEntry } from "../compare/plan.ts";
 import { exportFileName } from "../library/files.ts";
 import { withTimedEvent } from "../library/scenarios.ts";
 // Type-only: PixiJS and uPlot are loaded on demand, so they stay out of the main chunk.
-import type { FrameStats, VenueRenderer } from "../render/VenueRenderer.ts";
+import type { FrameStats } from "../render/VenueRenderer.ts";
+import { storeMapMode, storedMapMode, webglAvailable, type CameraPresetName, type MapMode, type MapView } from "../render/mapView.ts";
 import { formatBytesPerSecond, formatCount, formatDuration, formatRelativeClock } from "../sim/format.ts";
 import { MAX_LANES, headlines, laneLabel, withExtraLane, worstLane } from "../sim/headline.ts";
 import { describeParameters, elementName } from "../sim/parameters.ts";
@@ -69,6 +70,8 @@ interface WorkingCopy {
   added: number;
 }
 
+const CAMERA_PRESETS: readonly CameraPresetName[] = ["overview", "top", "worstQueue"];
+
 export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun, welcome = null }: SimulationViewProps) {
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
   const [loaded, setLoaded] = useState<LoadedInfo | null>(null);
@@ -94,9 +97,23 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
   const effective = working?.scenario ?? scenario;
 
   const controllerRef = useRef<SimController | null>(null);
-  const rendererRef = useRef<VenueRenderer | null>(null);
+  const rendererRef = useRef<MapView | null>(null);
+  // 3D (three.js) by default, 2D floor plan on request or without WebGL2 (D-079).
+  const [mapMode, setMapMode] = useState<MapMode>(() => (typeof window === "undefined" || !webglAvailable() ? "2d" : storedMapMode()));
+  const goToPreset = useCallback((p: CameraPresetName) => rendererRef.current?.goTo?.(p), []);
+  const chooseMapMode = (m: MapMode) => {
+    setMapMode(m);
+    storeMapMode(m);
+  };
   const hostRef = useRef<HTMLDivElement>(null);
   const loadedRef = useRef<LoadedInfo | null>(null);
+  // The reference clock sets the time of day in the 3D view.
+  const referenceClock = effective.timeline.referenceClock;
+  const referenceClockRef = useRef(referenceClock);
+  useEffect(() => {
+    referenceClockRef.current = referenceClock;
+    rendererRef.current?.setReferenceClock?.(referenceClock);
+  }, [referenceClock]);
   const scrubTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Crossing the narrow-screen breakpoint shows or hides the map (review C6); the button overrides.
@@ -168,9 +185,12 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
     const host = hostRef.current;
     if (!showMap || !host) return;
     let cancelled = false;
-    let renderer: VenueRenderer | null = null;
-    import("../render/VenueRenderer.ts")
-      .then(({ VenueRenderer: Renderer }) => Renderer.create(host))
+    let renderer: MapView | null = null;
+    const created: Promise<MapView> =
+      mapMode === "3d"
+        ? import("../render3d/Venue3DRenderer.ts").then(({ Venue3DRenderer }) => Venue3DRenderer.create(host))
+        : import("../render/VenueRenderer.ts").then(({ VenueRenderer: Renderer }) => Renderer.create(host));
+    created
       .then((r) => {
         if (cancelled) {
           r.destroy();
@@ -181,21 +201,26 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
         r.onLaneClick = (id) => setSelectedLane(id);
         const info = loadedRef.current;
         const c = controllerRef.current;
+        r.setReferenceClock?.(referenceClockRef.current);
         if (info) {
           r.setVenue(venue, info.lanes, info.vehicleLayout);
           void r.setBackgroundImage(venue.id ? loadVenueImage(browserStore(), venue.id) : null, venue.background ?? null);
         }
         if (c?.latest) r.setSnapshot(c.latest);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => {
+        // A 3D view that cannot start (no WebGL, lost context): fall back to the floor plan.
+        if (mapMode === "3d" && !cancelled) setMapMode("2d");
+        else setError(e instanceof Error ? e.message : String(e));
+      });
     return () => {
       cancelled = true;
       renderer?.destroy();
       if (rendererRef.current === renderer) rendererRef.current = null;
     };
-    // The renderer is rebuilt only when the map is shown or hidden; venue changes go through setVenue.
+    // The renderer is rebuilt only when the map is shown or hidden or the mode changes; venue changes go through setVenue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showMap]);
+  }, [showMap, mapMode]);
 
   // New venue geometry for the renderer.
   useEffect(() => {
@@ -378,6 +403,21 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
             <IconLayers />
             <span className="hidden sm:inline">{strings.controls.heatmapShort}</span>
           </button>
+          {showMap && (
+            <div className="flex rounded-md bg-sunken p-0.5" role="group" aria-label={strings.controls.view3d.mode}>
+              {(["3d", "2d"] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={mapMode === m} onClick={() => chooseMapMode(m)} className={`h-7 rounded px-2 text-xs font-semibold ${mapMode === m ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`} title={strings.controls.view3d.modeHint[m]}>
+                  {strings.controls.view3d.modes[m]}
+                </button>
+              ))}
+            </div>
+          )}
+          {showMap && mapMode === "3d" &&
+            CAMERA_PRESETS.map((p) => (
+              <button key={p} type="button" className={`${btnGhost} h-8 px-2 text-xs`} onClick={() => goToPreset(p)} title={strings.controls.view3d.presetHint[p]}>
+                {strings.controls.view3d.presets[p]}
+              </button>
+            ))}
           {showMap && (
             <button type="button" className={btnIcon} onClick={() => rendererRef.current?.fit()} aria-label={strings.controls.fit} title={strings.controls.fit}>
               <IconFit />
@@ -613,7 +653,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
   );
 }
 
-function PerfOverlay({ controller, renderer, stats, agentCount }: { controller: React.RefObject<SimController | null>; renderer: React.RefObject<VenueRenderer | null>; stats: StatsMessage | null; agentCount: number }) {
+function PerfOverlay({ controller, renderer, stats, agentCount }: { controller: React.RefObject<SimController | null>; renderer: React.RefObject<MapView | null>; stats: StatsMessage | null; agentCount: number }) {
   const [sample, setSample] = useState<{ f: FrameStats | undefined; bytes: number; seekMs: number | null }>({ f: undefined, bytes: 0, seekMs: null });
   useEffect(() => {
     const id = setInterval(() => setSample({ f: renderer.current?.frameStats(), bytes: controller.current?.snapshotBytesPerSecond() ?? 0, seekMs: controller.current?.lastSeekMs ?? null }), 500);

@@ -222,6 +222,12 @@
         },
         "polygon": {
           "$ref": "common.schema.json#/definitions/Polygon"
+        },
+        "height": {
+          "description": "Display only: how tall it is drawn in the 3D view, in metres (from OpenStreetMap when mapped). The simulation ignores it.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 500
         }
       }
     },

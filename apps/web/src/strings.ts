@@ -23,6 +23,13 @@ export const strings = {
     mine: "My scenarios (saved in this browser)",
   },
   controls: {
+    view3d: {
+      mode: "Map view",
+      modes: { "3d": "3D", "2d": "2D" } as Record<string, string>,
+      modeHint: { "3d": "3D view: drag to rotate, right-drag to pan, scroll to zoom", "2d": "Floor plan seen from above (lighter on slow devices)" } as Record<string, string>,
+      presets: { overview: "Overview", top: "Top", worstQueue: "Worst queue" } as Record<string, string>,
+      presetHint: { overview: "Angled view of the whole venue", top: "Straight down, like a floor plan", worstQueue: "Fly to the lane with the longest queue right now" } as Record<string, string>,
+    },
     stage: "Simulation map and playback",
     heatmapShort: "Density",
     play: "Play",
@@ -723,6 +730,14 @@ export const strings = {
     brush: "Brush size",
     roadLanes: "Lanes each way",
     publicRoad: "Public road",
+    preview3d: {
+      open: "3D preview",
+      hint: "See the venue in 3D as Simulate will show it (no people)",
+      title: "3D preview",
+      close: "Close",
+      failed: "The 3D preview could not be built:",
+      partial: "This venue cannot be simulated yet (see the checks), so lanes, gates and roads are not shown.",
+    },
     lot: {
       stalls: (n: number) => `${n} stalls`,
       entry: "Entry barrier",

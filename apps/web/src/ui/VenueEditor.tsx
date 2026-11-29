@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import type { Point, Polygon, Venue } from "@bottleneck/schema";
 import { CLASS_CODE, NO_OVERRIDE, applyDetection, classMap, cleanOptions, clusterColours, type Cluster, type MapClass } from "../editor/autodetect.ts";
 import { calibrate, pixelToVenue, venueToPixel } from "../editor/calibration.ts";
@@ -16,6 +16,7 @@ import { browserStore, downscaledSize, loadVenueImage, removeVenueImage, saveVen
 import { strings } from "../strings.ts";
 import { loadVenueValidator } from "../validation/loadValidator.ts";
 import { CarParkPanel } from "./CarParkPanel.tsx";
+import { Venue3DPreview } from "./Venue3DPreview.tsx";
 import { InfoTip } from "./icons.tsx";
 import { centroidOf } from "../editor/geometry.ts";
 import { btn, btnGhost, btnPrimary, btnSmall, card, cardTitle, input, labelText, overlay, select } from "./styles.ts";
@@ -170,6 +171,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
   const [detection, setDetection] = useState<Detection | null>(null);
   const [showDetection, setShowDetection] = useState(true);
   const [fixClass, setFixClass] = useState<MapClass>("ignore");
+  const [preview3d, setPreview3d] = useState(false);
+  const closePreview3d = useCallback(() => setPreview3d(false), []);
   const [layers, setLayers] = useState<Record<Layer, boolean>>({ image: true, detection: true, walkable: true, obstacles: true, destinations: true, roads: true, parking: true, names: false, problems: true });
   const show = (l: Layer) => layers[l];
   const [calPoints, setCalPoints] = useState<Point[]>([]);
@@ -933,7 +936,11 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
               ))}
             </div>
           </details>
+          <button type="button" className={btnGhost} onClick={() => setPreview3d(true)} title={E.preview3d.hint}>
+            {E.preview3d.open}
+          </button>
         </div>
+        {preview3d && <Venue3DPreview venue={venue} onClose={closePreview3d} />}
         <p className={`${overlay} pointer-events-none absolute top-3 right-3 max-w-[22rem] px-3 py-1.5 text-xs text-muted`} aria-live="polite">
           {hint}
           {usesStyle && style === "points" && draft.length > 0 && ` (${draft.length})`}

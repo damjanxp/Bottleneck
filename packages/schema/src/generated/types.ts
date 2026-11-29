@@ -175,6 +175,10 @@ export interface Obstacle {
   id: Id;
   name?: Name;
   polygon: Polygon;
+  /**
+   * Display only: how tall it is drawn in the 3D view, in metres (from OpenStreetMap when mapped). The simulation ignores it.
+   */
+  height?: number;
 }
 /**
  * Where pedestrians appear: a bus or tram stop, a street entrance.
