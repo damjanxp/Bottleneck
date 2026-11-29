@@ -200,6 +200,35 @@ const pathLength = (p: readonly Point[]) => p.slice(1).reduce((s, q, k) => s + M
 const simplify = (p: readonly Point[], eps: number) => simplifyPath(p.map((q) => ({ px: q.x, py: q.y })), eps).map((q) => ({ x: q.px, y: q.py }));
 const name120 = (s: string) => s.slice(0, 120);
 
+/** Height of one storey when only `building:levels` is mapped (metres). */
+export const LEVEL_HEIGHT = 3.2;
+
+/** Parses an OSM length such as "12", "12 m", "12.5m" or "40'" (feet) to metres; null if not a positive length. */
+function osmMetres(v: string | undefined): number | null {
+  if (v === undefined) return null;
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(m|metres?|meters?|ft|')?\s*$/i.exec(v);
+  if (!m) return null;
+  const n = Number.parseFloat((m[1] as string).replace(",", "."));
+  const unit = (m[2] ?? "m").toLowerCase();
+  const metres = unit === "ft" || unit === "'" ? n * 0.3048 : n;
+  return metres > 0 ? metres : null;
+}
+
+/**
+ * Display height of a building for the 3D view (metres, schema `obstacle.height`): the `height`
+ * tag, else `building:levels` (+ `roof:levels`) × LEVEL_HEIGHT; null when neither is mapped.
+ * Clamped to the schema's 500 m.
+ */
+export function buildingHeight(t: Record<string, string>): number | null {
+  const h = osmMetres(t.height);
+  if (h !== null) return Math.min(500, Math.round(h * 10) / 10);
+  const levels = Number.parseFloat(t["building:levels"] ?? "");
+  if (!(levels > 0)) return null;
+  const roof = Number.parseFloat(t["roof:levels"] ?? "");
+  const total = levels + (roof > 0 ? roof : 0);
+  return Math.min(500, Math.round(total * LEVEL_HEIGHT * 10) / 10);
+}
+
 // ---- The venue
 
 export interface OsmImport {
@@ -363,7 +392,12 @@ export function osmToVenue(osm: OsmData, options: OsmOptions): OsmImport {
 
   // Obstacles: buildings (named), water.
   const obstacles = [
-    ...of("building").flatMap((f, k) => f.rings.map((ring) => ({ id: "", name: name120(f.tags.name ?? f.tags["addr:housename"] ?? `Building ${k + 1}`), polygon: { outer: simplify(ring, 0.2).map(r2) } as Polygon }))),
+    ...of("building").flatMap((f, k) =>
+      f.rings.map((ring) => {
+        const height = buildingHeight(f.tags);
+        return { id: "", name: name120(f.tags.name ?? f.tags["addr:housename"] ?? `Building ${k + 1}`), polygon: { outer: simplify(ring, 0.2).map(r2) } as Polygon, ...(height !== null ? { height } : {}) };
+      }),
+    ),
     ...of("water").flatMap((f) => f.rings.map((ring) => ({ id: "", name: name120(f.tags.name ?? "Water"), polygon: { outer: simplify(ring, 0.5).map(r2) } as Polygon }))),
   ]
     .filter((o) => o.polygon.outer.length >= 3)

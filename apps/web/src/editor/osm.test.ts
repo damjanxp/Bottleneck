@@ -5,7 +5,7 @@ import scenarioSchema from "../../../../schema/scenario.schema.json";
 import venueSchema from "../../../../schema/venue.schema.json";
 import type { SchemaError, SchemaValidator } from "../library/validate.ts";
 import { buildScenarioValidatorSource } from "../validation/buildValidator.ts";
-import { OsmError, clipPolyline, clipRing, osmToVenue, parseOsm } from "./osm.ts";
+import { OsmError, buildingHeight, clipPolyline, clipRing, osmToVenue, parseOsm } from "./osm.ts";
 import { checkVenue } from "./venueChecks.ts";
 import { createRun, type Run } from "@bottleneck/engine";
 import type { Scenario } from "@bottleneck/schema";
@@ -262,5 +262,30 @@ describe("sources without a public-transport stop (D-075)", () => {
     expect(venue.sources.reduce((n, s) => n + s.share, 0)).toBeCloseTo(1, 6);
     const withHall: Venue = { ...venue, destinations: [{ id: "hall", name: "Hall entrance", area: { outer: [ { x: 85, y: 18 }, { x: 125, y: 18 }, { x: 125, y: 48 }, { x: 85, y: 48 } ] } }] };
     expect(checkVenue(withHall, validateVenue).filter((p) => p.severity === "error")).toEqual([]);
+  });
+});
+
+describe("building heights for the 3D view", () => {
+  it("reads the height tag in metres or feet, else building:levels (+ roof:levels) x 3.2 m", () => {
+    expect(buildingHeight({ height: "12" })).toBe(12);
+    expect(buildingHeight({ height: "12 m" })).toBe(12);
+    expect(buildingHeight({ height: "7,5m" })).toBe(7.5);
+    expect(buildingHeight({ height: "10 ft" })).toBeCloseTo(3, 1);
+    expect(buildingHeight({ "building:levels": "3" })).toBe(9.6);
+    expect(buildingHeight({ "building:levels": "3", "roof:levels": "1" })).toBe(12.8);
+    expect(buildingHeight({ height: "20", "building:levels": "3" })).toBe(20);
+    expect(buildingHeight({ height: "tall" })).toBeNull();
+    expect(buildingHeight({ height: "0" })).toBeNull();
+    expect(buildingHeight({})).toBeNull();
+    expect(buildingHeight({ height: "900" })).toBe(500);
+  });
+
+  it("an imported building with levels gets a height; one without stays without (and the venue is still valid)", () => {
+    const tall = OSM.replace('<tag k="building" v="yes"/>', '<tag k="building" v="yes"/><tag k="building:levels" v="2"/>');
+    const { venue } = osmToVenue(parseOsm(tall), { id: "osm-test" });
+    expect(venue.obstacles[0]?.height).toBe(6.4);
+    expect(validateVenue(venue).ok).toBe(true);
+    const plain = osmToVenue(parseOsm(OSM), { id: "osm-test" }).venue;
+    expect(plain.obstacles[0]?.height).toBeUndefined();
   });
 });

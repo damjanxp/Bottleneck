@@ -49,11 +49,14 @@ export interface VenueScene {
   setSelectedLane(laneId: number | null): void;
   /** Lane id under a ray (for clicks), or null. */
   pickLane(ray: THREE.Ray): number | null;
-  /** Animates moving parts (barrier arms); `dt` in real seconds. */
-  tick(dt: number): void;
+  /** Animates moving parts (barrier arms); `dt` in real seconds. Returns true while something is still moving. */
+  tick(dt: number): boolean;
   dispose(): void;
 }
 export type BuildVenueScene = (input: VenueInput) => VenueScene;
+
+/** Height of the walkable floor above y = 0 (metres): people and cars stand on it. */
+export const FLOOR_Y = 0.05;
 
 /** People and cars (agent "crowd"), drawn from snapshots. */
 export interface CrowdLayer {
@@ -66,6 +69,8 @@ export interface CrowdLayer {
   update(snapshot: Snapshot | null, dt: number, realDt: number): void;
   /** Car length in metres (from the vehicle layout). */
   setCarLength(metres: number): void;
+  /** Enlargement factors (≥ 1) so people and cars stay visible from a far camera, like the 2D minimum pixel size. */
+  setViewScale(people: number, cars: number): void;
   dispose(): void;
 }
 export type BuildCrowdLayer = (theme: Theme3D) => CrowdLayer;
@@ -76,6 +81,8 @@ export type CameraPreset = "overview" | "top" | "worstQueue";
 /** Orbit camera with presets (agent "camera"). */
 export interface CameraRig {
   readonly camera: THREE.PerspectiveCamera;
+  /** The point on the ground the camera orbits (world coordinates). */
+  readonly target: THREE.Vector3;
   /** Frames the venue (called when a venue is set and on "fit"). */
   fit(bounds: VenueScene["bounds"]): void;
   /** Smoothly moves to a preset; `focus` is the point of interest for "worstQueue" (venue metres). */

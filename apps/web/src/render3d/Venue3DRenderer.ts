@@ -17,12 +17,15 @@ import { EXTRAPOLATE_BELOW_SPEED, extrapolationSeconds } from "../sim/extrapolat
 import { RollingSamples } from "../sim/rolling.ts";
 import type { Snapshot } from "../sim/SimController.ts";
 import { buildCameraRig } from "./cameraRig.ts";
-import type { CameraPreset, CameraRig, CrowdLayer, Lighting, Theme3D, VenueScene } from "./contracts.ts";
+import { FLOOR_Y, type CameraPreset, type CameraRig, type CrowdLayer, type Lighting, type Theme3D, type VenueScene } from "./contracts.ts";
 import { buildCrowdLayer } from "./crowd.ts";
 import { buildLighting } from "./lighting.ts";
 import { buildVenueScene } from "./venueScene.ts";
 
 const CLICK_SLOP_PX = 5;
+const MIN_PERSON_PX = 4;
+const WORLD_THEME: Theme3D = { dark: false };
+const MIN_CAR_PX = 10;
 /** Height of overlays above the ground, to avoid z-fighting (metres). */
 const OVERLAY_Y = 0.03;
 
@@ -66,7 +69,9 @@ export class Venue3DRenderer {
     this.theme = { dark };
     this.rig = buildCameraRig(renderer.domElement, () => this.markDirty());
     this.lighting = buildLighting(this.theme);
-    this.crowd = buildCrowdLayer(this.theme);
+    // The world keeps its daylight colours in a dark page; only the sky and light follow the theme (and the clock).
+    this.crowd = buildCrowdLayer(WORLD_THEME);
+    this.crowd.group.position.y = FLOOR_Y;
     this.scene.add(this.lighting.group, this.crowd.group);
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
   }
@@ -101,12 +106,13 @@ export class Venue3DRenderer {
   // ---------------------------------------------------------------------------------------------
 
   setVenue(venue: Venue, lanes: LaneLayout[], vehicleLayout: VehicleLayout | null = null): void {
+    if (import.meta.env.DEV) (window as unknown as { __bottleneck3d?: unknown }).__bottleneck3d = this;
     this.lanes = lanes;
     if (this.venueScene) {
       this.scene.remove(this.venueScene.group);
       this.venueScene.dispose();
     }
-    const vs = buildVenueScene({ venue, lanes, vehicleLayout, theme: this.theme });
+    const vs = buildVenueScene({ venue, lanes, vehicleLayout, theme: WORLD_THEME });
     this.venueScene = vs;
     this.scene.add(vs.group);
     vs.setLaneStates(this.laneStates);
@@ -297,7 +303,8 @@ export class Venue3DRenderer {
     const realDt = this.lastTickAt > 0 ? Math.min(0.1, (now - this.lastTickAt) / 1000) : 0;
     this.lastTickAt = now;
     const cameraMoving = this.rig.tick(realDt);
-    const animating = this.playing || cameraMoving;
+    const sceneMoving = this.venueScene?.tick(realDt) ?? false;
+    const animating = this.playing || cameraMoving || sceneMoving;
     if (!this.dirty && !animating) {
       this.lastFrameAt = 0;
       this.lastTickAt = 0;
@@ -308,13 +315,23 @@ export class Venue3DRenderer {
     const t0 = performance.now();
     const snap = this.snapshot;
     const dt = snap && this.speed < EXTRAPOLATE_BELOW_SPEED ? extrapolationSeconds((now - snap.receivedAt) / 1000, this.speed, this.playing) : 0;
+    this.updateViewScale();
     this.crowd.update(snap, dt, this.playing ? realDt : 0);
-    this.venueScene?.tick(realDt);
     this.renderer.render(this.scene, this.rig.camera);
     this.renderTimes.add(performance.now() - t0);
     this.dirty = false;
     if (animating) this.requestFrame();
   };
+
+  /** People at least MIN_PERSON_PX wide on screen (0.5 m real), cars at least MIN_CAR_PX long. */
+  private updateViewScale(): void {
+    const cam = this.rig.camera;
+    const target = this.rig.target;
+    const dist = Math.max(1, cam.position.distanceTo(target));
+    const h = this.renderer.domElement.clientHeight || 600;
+    const pxPerMetre = h / (2 * dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+    this.crowd.setViewScale(MIN_PERSON_PX / (0.5 * pxPerMetre), MIN_CAR_PX / (4.5 * pxPerMetre));
+  }
 
   private handleResize(): void {
     const r = this.host.getBoundingClientRect();
