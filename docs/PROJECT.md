@@ -24,9 +24,9 @@ _Last updated: 2026-11-29_
 
 | | |
 |---|---|
-| **Current phase** | **Phase 6 (showcase) done** on 2026-11-29: a welcome tour, "When must the gates open?" first in the comparison, the invariant table and a rewritten README, the threat model (section 9), a new demo GIF (D-076 to D-078). Before it: the redesign, the OpenStreetMap import and the car park editor (D-069 to D-075). Left: the owner's [human] checks, the VPS (4f), and the optional Phases 7 and 8. |
+| **Current phase** | **The 3D view is merged** (2026-11-29, D-079): Simulate opens in three.js 3D with a 2D switch, low-poly people and cars, extruded buildings, lanes, roads and car parks, light that follows the event clock, camera presets, and a 3D preview in the editor. Before it: Phase 6 (D-076 to D-078), the redesign, the OpenStreetMap import and the car park editor. Left: the owner's [human] checks (now including the 3D frame rate), the VPS (4f), and the optional Phases 7 and 8. |
 | **Done** | Phases 0–3, Phase 4 (4a–4e), Phase 5 (5a–5c), the redesign, the OSM import and Phase 6 are merged into `main`; Vercel deploys `main` (static, without the server). |
-| **Git state** | `main`: everything above. `phase-4`, `phase-4-frontend-wip`, `phase-5` and `redesign-1` are merged and can be deleted. |
+| **Git state** | `main`: everything above. `phase-4`, `phase-4-frontend-wip`, `phase-5`, `phase-5-extras`, `phase-6`, `redesign-1` and `3d-trial` are merged and can be deleted. |
 | **Live demo** | Vercel (the owner imported the repository on 2026-11-11); every push to `main` deploys. The server part runs only with Docker Compose (`npm run stack:up`) until there is a VPS. |
 | **CI** | GitHub Actions: `check` (schema check, lint, typecheck, unit and validation tests, build), `secrets` (gitleaks over the whole history), `e2e` (Playwright, Chromium) and `api` (.NET tests with Testcontainers and the real sidecar) |
 | **How the work is done** | Work is orchestrated with subagents: the main agent plans and reviews, and subagents do focused pieces (code, tests, docs). Everything lands on a `phase-N` branch and passes `npm run check` before merging. |
@@ -696,9 +696,9 @@ apps/web/src/validation/buildValidator.ts` from `/schema/common` and `/schema/sc
 - **Consequences:** The README's measured numbers come from the tests and examples and change if the engine's numbers change.
 
 
-### D-079 3D trial: a three.js view with people, cars, buildings and time of day (trial, not merged)
+### D-079 The 3D view: three.js with people, cars, buildings and time of day (owner-approved and merged, 2026-11-29)
 - **Context:** The owner asked for a much larger frontend change: three.js, with people, cars and the map actually in 3D. Their choices (2026-11-29): 3D as the default with a 2D switch; stylised low-poly people and cars made in code, fast enough for 10,000 people; extruded buildings, gates and lanes, roads and car parks; lighting that follows the event clock; an orbit camera with presets; editing stays 2D with a 3D preview; work on a trial branch, merged only after the owner approves.
-- **Decision** (`apps/web/src/render3d`, branch `3d-trial`):
+- **Decision** (`apps/web/src/render3d`; built on the trial branch `3d-trial`, merged after the owner approved it):
   - **One renderer API for both views** (`render/mapView.ts`): the 3D `Venue3DRenderer` has the same methods as the 2D `VenueRenderer` (venue, lanes, snapshots, density, map image, clicks on lanes), so Simulate switches between them. 3D is the default; the choice is remembered in the browser (`bottleneck.mapmode.v1`); without WebGL2, or if 3D fails to start, the view falls back to 2D. three.js loads only with the 3D view (its own chunk, 168 KB gzipped).
   - **Built in parts against one contract** (`render3d/contracts.ts`; venue (x, y) metres → world (x, 0, y)), each by its own agent in parallel:
     - **map** (`venueScene.ts`, `map/`): ground, paved floors with a 5 m grid, destinations, obstacles extruded to `obstacle.height` (a new optional, display-only schema field; OSM imports fill it from `height` or `building:levels`, 7 of the 21 buildings in the owner's export) or a default by kind; turnstiles, screening arches, pay machines, rope lines and fences per lane, coloured by state (open, not yet, failed with an X); roads, car parks with painted stalls, crossings, barriers whose arms rise while serving. 26 to 39 draw calls on the examples.
