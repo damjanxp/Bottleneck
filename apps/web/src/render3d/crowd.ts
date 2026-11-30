@@ -17,16 +17,37 @@
  * moving, brake lights while standing, and a roof sign when diverted. Wheels turn.
  *
  * Positions follow the snapshots smoothly at every playback speed (smoothing.ts).
+ *
+ * What people are doing (the engine's Activity and Pace fields, crowd/behaviour.ts) shows in their
+ * pose: a phone in hand, looking around, waiting with weight shifts, waving or hugging, talking
+ * with small gestures and nods; hurried people walk briskly and lean in, relaxed ones amble, some
+ * with hands in their pockets. Poses cross-fade in ~0.3 s. Dev builds can force them:
+ * `__bottleneck3d.crowd.forceBehaviour("demo")` or `({ activity: [1, 4], pace: 2 })`; `(null)` clears.
  */
 
 import * as THREE from "three";
 import type { LaneLayout } from "@bottleneck/engine";
-import { AgentState, SnapshotField, VehicleSnapshotField } from "@bottleneck/engine";
+import { Activity, AgentState, BehaviourField, Pace, SnapshotField, VehicleSnapshotField } from "@bottleneck/engine";
 import { CAR_STYLES, STATE_STYLES, carStyleIndex, styleIndex } from "../render/palette.ts";
 import type { BuildCrowdLayer, CrowdLayer, Theme3D } from "./contracts.ts";
 import { CAR_BASE_LENGTH, CAR_TYPES, buildCarGeometry } from "./crowd/carGeometry.ts";
 import { carPaint, carTypeIndex } from "./crowd/carLook.ts";
 import { linear } from "./crowd/geometryKit.ts";
+import {
+  BEH_STRIDE,
+  BEH_TAU,
+  BehWeight,
+  type BehaviourPattern,
+  type ForcedBehaviour,
+  compilePattern,
+  easeBehaviour,
+  forcedActivity,
+  forcedPace,
+  hasBehaviourFields,
+  paceAmplitude,
+  paceCycle,
+  seed2,
+} from "./crowd/behaviour.ts";
 import { InstancedPool } from "./crowd/instancedPool.ts";
 import { InsideTracker } from "./crowd/insideTracker.ts";
 import { LaneFacing } from "./crowd/laneFacing.ts";
@@ -76,7 +97,9 @@ type Snap = NonNullable<Parameters<CrowdLayer["update"]>[0]>;
 
 class Crowd implements CrowdLayer {
   readonly group = new THREE.Group();
-  private readonly uniforms: CrowdUniforms = { uCrowdTime: { value: 0 } };
+  private readonly uniforms: CrowdUniforms = { uCrowdTime: { value: 0 }, uCrowdAutoPhone: { value: 1 } };
+  /** Dev only: activity and pace forced by agent index (forceBehaviour). */
+  private forced: ForcedBehaviour | null = null;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly people: InstancedPool;
@@ -105,6 +128,8 @@ class Crowd implements CrowdLayer {
   private faceOk = new Uint8Array(0);
   private look = new Float32Array(0);
   private looks = 0;
+  /** Eased behaviour weights (BEH_STRIDE per person). */
+  private beh = new Float32Array(0);
   // Per car (by vehicle index).
   private wheel = new Float32Array(0);
   private carType = new Uint8Array(0);
@@ -141,7 +166,7 @@ class Crowd implements CrowdLayer {
       lowGeometry: own(buildPersonGeometry("low")),
       material: person.material,
       depthMaterial: person.depth,
-      attributes: { aAnim: 4, aMove: 4, aColA: 4, aColB: 4 },
+      attributes: { aAnim: 4, aMove: 4, aColA: 4, aColB: 4, aAct: 4, aBeh: 4 },
       castShadow: true,
       receiveShadow: true,
     });
@@ -162,6 +187,12 @@ class Crowd implements CrowdLayer {
           receiveShadow: true,
         }),
     );
+    if (import.meta.env.DEV) {
+      // Dev handle: `__bottleneck3d.crowd.forceBehaviour(...)` (stripped from production builds).
+      (this as unknown as { forceBehaviour: (p: BehaviourPattern | "demo" | null) => void }).forceBehaviour = (p) => {
+        this.forced = p ? compilePattern(p) : null;
+      };
+    }
   }
 
   setLanes(lanes: readonly LaneLayout[]): void {
@@ -219,6 +250,7 @@ class Crowd implements CrowdLayer {
       ok.set(this.faceOk);
       this.faceOk = ok;
       this.look = grow(this.look, LOOK_STRIDE);
+      this.beh = grow(this.beh, BEH_STRIDE);
       for (let i = this.looks; i < cap; i++) {
         writePersonLook(i, this.look, i * LOOK_STRIDE);
         this.phase[i] = (this.look[i * LOOK_STRIDE + Look.Seed] as number) * TWO_PI;
@@ -240,6 +272,10 @@ class Crowd implements CrowdLayer {
     const oVX = SnapshotField.VX * n;
     const oVY = SnapshotField.VY * n;
     const oS = SnapshotField.State * n;
+    this.updateBehaviour(snap, realDt);
+    const beh = this.beh;
+    const act = this.people.array("aAct");
+    const bh = this.people.array("aBeh");
     const t = this.tracks;
     const seen = t.seen;
     const look = this.look;
@@ -310,6 +346,10 @@ class Crowd implements CrowdLayer {
       }
       t.turn(i, fx, fy, kTurn, HEADING_MIN_SPEED, !wasSeen);
 
+      const bo = i * BEH_STRIDE;
+      const hurried = beh[bo + BehWeight.Hurried] as number;
+      const relaxed = beh[bo + BehWeight.Relaxed] as number;
+
       // Gait: stride grows with speed; standing people idle. Both blend in and out.
       const lo = i * LOOK_STRIDE;
       const height = look[lo + Look.Height] as number;
@@ -317,7 +357,8 @@ class Crowd implements CrowdLayer {
       const standing = (queuing || served) && speed < QUEUE_WALK_SPEED;
       const walking = !standing && speed > 0.12;
       const s = speed < 2.5 ? speed : 2.5;
-      const strideTarget = walking ? Math.min(1.25, 0.35 + 0.5 * s) * Math.min(1, s / 0.35) : 0;
+      // Per person a little longer or shorter (nobody walks in lockstep), and by pace.
+      const strideTarget = walking ? Math.min(1.25, 0.35 + 0.5 * s) * Math.min(1, s / 0.35) * paceAmplitude(hurried, relaxed) * (0.92 + 0.16 * seed2(seed)) : 0;
       const idleTarget = walking ? Math.max(0, 1 - s / 0.5) : 1;
       let stride = strideTarget;
       let idle = idleTarget;
@@ -329,7 +370,7 @@ class Crowd implements CrowdLayer {
       this.idle[i] = idle;
       if (realDt > 0 && stride > 0.01) {
         // Distance per full cycle (two steps): longer for fast walkers and tall people.
-        const cycle = 2 * (0.38 + 0.26 * s) * height * (0.94 + 0.12 * seed) * vs;
+        const cycle = 2 * (0.38 + 0.26 * s) * height * (0.94 + 0.12 * seed) * paceCycle(hurried, relaxed) * vs;
         let ph = (this.phase[i] as number) + Math.min((moved / cycle) * TWO_PI, maxPhaseStep);
         if (ph > TWO_PI) ph -= TWO_PI * Math.floor(ph / TWO_PI);
         this.phase[i] = ph;
@@ -372,6 +413,14 @@ class Crowd implements CrowdLayer {
       colB[q + 1] = look[lo + Look.ColB + 1] as number;
       colB[q + 2] = look[lo + Look.ColB + 2] as number;
       colB[q + 3] = look[lo + Look.ColB + 3] as number;
+      act[q] = beh[bo + BehWeight.Phone] as number;
+      act[q + 1] = beh[bo + BehWeight.Look] as number;
+      act[q + 2] = beh[bo + BehWeight.Greet] as number;
+      act[q + 3] = beh[bo + BehWeight.Talk] as number;
+      bh[q] = beh[bo + BehWeight.Wait] as number;
+      bh[q + 1] = hurried;
+      bh[q + 2] = relaxed;
+      bh[q + 3] = 0;
       count++;
 
       // Marker on the ground.
@@ -410,6 +459,42 @@ class Crowd implements CrowdLayer {
     mk[0].commit(mkCount[0] as number);
     mk[1].commit(mkCount[1] as number);
     mk[2].commit(mkCount[2] as number);
+  }
+
+  /**
+   * Eases everyone's behaviour weights toward their Activity and Pace (only when the engine writes
+   * them, i.e. 7 fields; else None and Normal). Runs before the main loop: `seen` still says who
+   * was drawn last frame, and new people snap to their pose.
+   */
+  private updateBehaviour(snap: Snap, realDt: number): void {
+    const n = snap.agentCount;
+    const b = snap.buffer;
+    const behaviour = hasBehaviourFields(b, n);
+    const forced = this.forced;
+    this.uniforms.uCrowdAutoPhone.value = behaviour || forced ? 0 : 1;
+    const oS = SnapshotField.State * n;
+    const oAct = BehaviourField.Activity * n;
+    const oPace = BehaviourField.Pace * n;
+    const seen = this.tracks.seen;
+    const beh = this.beh;
+    const kBeh = easeFactor(realDt, BEH_TAU);
+    const none: number = Activity.None;
+    const normal: number = Pace.Normal;
+    const inside: number = AgentState.Inside;
+    for (let i = 0; i < n; i++) {
+      let activity = none;
+      let pace = normal;
+      if (forced) {
+        activity = forcedActivity(forced, i);
+        pace = forcedPace(forced, i);
+      } else if (behaviour) {
+        activity = b[oAct + i] as number;
+        pace = b[oPace + i] as number;
+      }
+      // Inside, people just fade out as they are.
+      if (b[oS + i] === inside) activity = none;
+      easeBehaviour(beh, i * BEH_STRIDE, activity, pace, seen[i] === 1 ? kBeh : 1);
+    }
   }
 
   private ensureCars(n: number): void {
