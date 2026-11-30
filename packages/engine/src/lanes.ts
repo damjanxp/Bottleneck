@@ -338,6 +338,33 @@ export class LaneBank {
   }
 
   /**
+   * Like markReady(), for a physical queue line (personal space, D-080): the agent has reached the
+   * back of the people standing in the line, so it is served after them and before anyone who
+   * committed earlier but is still walking to the line (people are served in the order in which
+   * they stand in it). It moves up in the FIFO to just behind the last ready agent ahead of it,
+   * keeping its own commit time, so waits still run from commit (B3), the queue length is
+   * unchanged and Little's law stays exact.
+   */
+  markReadyInLine(laneId: number, agent: number): void {
+    const lane = this.lane(laneId);
+    let i = lane.head;
+    while (i < lane.agents.length && lane.agents[i] !== agent) i++;
+    if (i === lane.agents.length) return;
+    let j = i;
+    while (j > lane.head && lane.ready[j - 1] !== true) j--;
+    if (j < i) {
+      const commitTime = lane.commitTimes[i] as number;
+      lane.agents.splice(i, 1);
+      lane.commitTimes.splice(i, 1);
+      lane.ready.splice(i, 1);
+      lane.agents.splice(j, 0, agent);
+      lane.commitTimes.splice(j, 0, commitTime);
+      lane.ready.splice(j, 0, true);
+    } else lane.ready[i] = true;
+    this.tryStart(laneId);
+  }
+
+  /**
    * The lane fails: it finishes the agent in service, then serves no one. Returns the queued agents
    * in arrival order, removed from this lane, for the caller to reassign.
    */

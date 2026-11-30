@@ -107,6 +107,8 @@ export const AGENT_ARRAYS = [
   "departDue",
   "tx",
   "ty",
+  "stuck",
+  "unsettled",
 ] as const;
 export type AgentArrayName = (typeof AGENT_ARRAYS)[number];
 
@@ -159,6 +161,14 @@ export class AgentStore {
   /** Target of a straight walk off the grid (ExitCar, ToCar), local metres. */
   readonly tx: Float64Array;
   readonly ty: Float64Array;
+  /**
+   * Personal space (crowd.ts): seconds the agent has been held up while trying to walk (≥ 0), or,
+   * while negative, the seconds left of a short "squeeze through" spell in which it ignores the
+   * people around it (so a blocked person can never be stuck for good).
+   */
+  readonly stuck: Float64Array;
+  /** 1 if the overlap correction moved the agent in its last pass (it may still overlap someone). */
+  readonly unsettled: Uint8Array;
 
   constructor(count: number) {
     this.count = count;
@@ -191,5 +201,7 @@ export class AgentStore {
     this.departDue = new Uint8Array(count);
     this.tx = new Float64Array(count);
     this.ty = new Float64Array(count);
+    this.stuck = new Float64Array(count);
+    this.unsettled = new Uint8Array(count);
   }
 }

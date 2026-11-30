@@ -87,6 +87,7 @@ import { PiecewiseLinearCurve, resolveArrivalPoints, resolveDeparturePoints } fr
 import { DensityGrid } from "./density.ts";
 import { exp } from "./detmath.ts";
 import { sampleCategorical } from "./distributions.ts";
+import { SpatialHash } from "./crowd.ts";
 import { buildFlowField, type FlowField } from "./flowField.ts";
 import { Float64Hasher } from "./hash.ts";
 import { EventKind as EventKindEnum, LaneBank, percentileNearestRank, type LaneBankState, type ServiceRecord } from "./lanes.ts";
@@ -100,6 +101,13 @@ import { VEHICLE_DEFAULTS, VehicleWorld, defaultPayStationServiceTime, type Barr
 // ---------------------------------------------------------------------------------------------
 // Snapshot layout
 // ---------------------------------------------------------------------------------------------
+
+/** True if (rx, ry) lies ahead along the unit direction (ux, uy), less than two bodies' width from its line. */
+function inCorridor(rx: number, ry: number, ux: number, uy: number): boolean {
+  if (rx * ux + ry * uy <= 0) return false;
+  const lateral = rx * uy - ry * ux;
+  return lateral * lateral < PERSONAL_SPACE_2;
+}
 
 /**
  * writeSnapshot() fills a Float32Array as a structure of arrays, one block of `agentCount` values
@@ -297,6 +305,65 @@ const SPAWN_RADIUS = 1;
 /** Demand (people choosing an element) is counted per minute; peak demand is the best 60 of them. */
 const DEMAND_BIN = 60;
 
+// Personal space (crowd.ts, D-080).
+/** Minimum distance between two people's centres: two bodies of radius 0.25 m. */
+const PERSONAL_SPACE = 0.5;
+const PERSONAL_SPACE_2 = PERSONAL_SPACE * PERSONAL_SPACE;
+/** Points of the spiral that spreads out a crowd arriving at once are this far apart. */
+const SPAWN_SPACING = 0.6;
+/** Arrivals of one tick checked against each other (beyond this, the spiral keeps them apart). */
+const SPAWN_CHECK = 32;
+/** Rings of the arrival spiral (81 × 81 points, about 48 m across). */
+const SPAWN_RINGS = 40;
+let spiral: Int8Array | null = null;
+/** Square spiral around (0, 0), ring by ring, as (dx, dy) pairs; the centre first. */
+function spiralOffsets(): Int8Array {
+  if (spiral !== null) return spiral;
+  const out: number[] = [0, 0];
+  for (let k = 1; k <= SPAWN_RINGS; k++) {
+    for (let d = -k; d < k; d++) out.push(d, -k);
+    for (let d = -k; d < k; d++) out.push(k, d);
+    for (let d = k; d > -k; d--) out.push(d, k);
+    for (let d = k; d > -k; d--) out.push(-k, d);
+  }
+  spiral = Int8Array.from(out);
+  return spiral;
+}
+/** A spilled-back person stops this close (centre to centre) behind the person in front. */
+const QUEUE_GAP = 0.6;
+const QUEUE_GAP_2 = QUEUE_GAP * QUEUE_GAP;
+/** Someone slower than this (m/s, squared) counts as standing. */
+const QUEUE_STANDING_2 = 0.3 * 0.3;
+const QUEUE_AHEAD = 1;
+const QUEUE_LEFT = 2;
+const QUEUE_RIGHT = 4;
+/** People closer than this (centre to centre) and closing in bend a walker's path. */
+const AVOID_RADIUS = 1.0;
+const AVOID_RADIUS_2 = AVOID_RADIUS * AVOID_RADIUS;
+/** Weights of the sideways step, the slow-down and the push out of contact in steering. */
+const AVOID_SIDE = 0.8;
+const AVOID_BRAKE = 0.8;
+const AVOID_PUSH = 0.5;
+/** Overlap-correction passes per tick (Gauss-Seidel, id order). */
+const CORRECTION_PASSES = 3;
+/** At most this many neighbours are looked at per person and pass (bounds the cost of a crush). */
+const MAX_NEIGHBOURS = 32;
+/** Held up this long while trying to walk, a person squeezes through for SQUEEZE_TIME. */
+const STUCK_AFTER = 3;
+const SQUEEZE_TIME = 2;
+/** Squeezing within this many decision distances of the lanes counts as reaching the back of the queue. */
+const SQUEEZE_DECIDES = 2;
+/** Who gives way to whom in the correction (higher keeps its place; RANK_FIXED and above never move). */
+const RANK_WALKER = 0;
+const RANK_COMMITTED = 1;
+const RANK_TO_SLOT = 2;
+const RANK_FIXED = 3;
+const RANK_SERVICE = 4;
+/** Push directions for two people at exactly the same point (by pair), unit vectors without trigonometry. */
+const SQRT_HALF = Math.sqrt(0.5);
+const TIE_X = [1, SQRT_HALF, 0, -SQRT_HALF, -1, -SQRT_HALF, 0, SQRT_HALF];
+const TIE_Y = [0, SQRT_HALF, 1, SQRT_HALF, 0, -SQRT_HALF, -1, -SQRT_HALF];
+
 type TimedAction = () => void;
 
 class PedestrianRun implements Run {
@@ -382,6 +449,32 @@ class PedestrianRun implements Run {
   /** People who got out of a car, in the order they did (they are not in `order`). */
   private readonly released: number[] = [];
   private readonly crossingWait: boolean;
+  // Personal space (crowd.ts): per-tick scratch, rebuilt every tick (nothing here goes into checkpoints).
+  private readonly hash: SpatialHash;
+  /** 1 if the agent takes part in personal space this tick. */
+  private readonly collides: Uint8Array;
+  private readonly rank: Uint8Array;
+  /** Position at the start of the movement step, and the length of the step the agent tried to walk. */
+  private readonly startX: Float64Array;
+  private readonly startY: Float64Array;
+  private readonly want: Float64Array;
+  /** Correction passes: who is looked at in this pass, and who was moved in it. */
+  private readonly dirty: Uint8Array;
+  private readonly movedNow: Uint8Array;
+  /** Arrivals of this tick (placeArrival): the first SPAWN_CHECK spots, each source's place in its spiral, the result. */
+  private readonly spawnedX = new Float64Array(SPAWN_CHECK);
+  private readonly spawnedY = new Float64Array(SPAWN_CHECK);
+  private spawnedCount = 0;
+  private spawnHashed = false;
+  private readonly spawnRing: Int32Array;
+  private spotX = 0;
+  private spotY = 0;
+  /** Direction of the field at the agent, from queuedBehind(). */
+  private dirX = 0;
+  private dirY = 0;
+  /** Output of steer(). */
+  private steerX = 0;
+  private steerY = 0;
 
   constructor(venue: Venue, scenario: Scenario, options: RunOptions = {}) {
     // Precedence: the scenario's parameters, then options.defaults, then RUN_DEFAULTS.
@@ -497,6 +590,15 @@ class PedestrianRun implements Run {
     }
     for (let i = 0; i < n; i++) agents.freeSpeed[i] = agents.freeSpeed[agents.group[i] as number] as number;
     this.active = new Int32Array(n);
+    this.hash = new SpatialHash(model.frame.width, model.frame.height, n);
+    this.collides = new Uint8Array(n);
+    this.rank = new Uint8Array(n);
+    this.startX = new Float64Array(n);
+    this.startY = new Float64Array(n);
+    this.want = new Float64Array(n);
+    this.dirty = new Uint8Array(n);
+    this.spawnRing = new Int32Array(venue.sources.length);
+    this.movedNow = new Uint8Array(n);
     this.groupLane = new Int32Array(2 * n).fill(-1);
     this.groupLaneSet = new Int32Array(2 * n).fill(-1);
     for (let i = 0; i < n; i++) if ((agents.arrivalTime[i] as number) < earliest) earliest = agents.arrivalTime[i] as number;
@@ -1008,6 +1110,9 @@ class PedestrianRun implements Run {
     const m = this.model;
     const added = this.arrived;
     added.length = 0;
+    this.spawnedCount = 0;
+    this.spawnHashed = false;
+    this.spawnRing.fill(0);
     while (this.nextArrival < this.order.length) {
       const i = this.order[this.nextArrival] as number;
       if ((a.arrivalTime[i] as number) > now) break;
@@ -1025,6 +1130,11 @@ class PedestrianRun implements Run {
         x = jx;
         y = jy;
       }
+      // Nobody appears inside someone else (D-080): a crowd arriving at once (a full tram)
+      // spreads out around its source.
+      this.placeArrival(src, x, y);
+      x = this.spotX;
+      y = this.spotY;
       a.x[i] = x;
       a.y[i] = y;
       a.stage[i] = Stage.Entry;
@@ -1062,6 +1172,79 @@ class PedestrianRun implements Run {
       }
     }
     this.refreshActive(added);
+  }
+
+  /**
+   * Where an arrival at source `src` appears (spotX, spotY): its own spot (x, y) if nobody stands
+   * within PERSONAL_SPACE of it, otherwise the next free point of a square spiral around the source
+   * with SPAWN_SPACING between points (walkable and connected to where it is going; each source
+   * continues its spiral within a tick). Falls back to (x, y).
+   */
+  private placeArrival(src: number, x: number, y: number): void {
+    const m = this.model;
+    this.spotX = x;
+    this.spotY = y;
+    if (!this.spawnHashed) {
+      // Who stands where now (built lazily, only in ticks with arrivals).
+      this.markCollides();
+      this.hash.build(this.active, this.activeCount, this.agents.x, this.agents.y, this.collides);
+      this.spawnHashed = true;
+    }
+    if (this.spotFree(x, y)) {
+      this.addSpawned(x, y);
+      return;
+    }
+    const field = m.hasEntryLanes ? (m.stageSets[0] as { field: FlowField }).field : m.destinationField;
+    const sx = m.sourceX[src] as number;
+    const sy = m.sourceY[src] as number;
+    const offsets = spiralOffsets();
+    for (let k = this.spawnRing[src] as number; k < offsets.length; k += 2) {
+      const cx = sx + (offsets[k] as number) * SPAWN_SPACING;
+      const cy = sy + (offsets[k + 1] as number) * SPAWN_SPACING;
+      if (!m.grid.isWalkableAt(cx, cy) || field.distanceAt(m.grid.cellAt(cx, cy)) === Infinity || !this.spotFree(cx, cy)) continue;
+      this.spawnRing[src] = k + 2;
+      this.spotX = cx;
+      this.spotY = cy;
+      this.addSpawned(cx, cy);
+      return;
+    }
+    this.addSpawned(x, y);
+  }
+
+  private addSpawned(x: number, y: number): void {
+    if (this.spawnedCount >= SPAWN_CHECK) return;
+    this.spawnedX[this.spawnedCount] = x;
+    this.spawnedY[this.spawnedCount] = y;
+    this.spawnedCount++;
+  }
+
+  /** True if nobody (on the site, or arrived earlier this tick, see SPAWN_CHECK) stands within PERSONAL_SPACE of (x, y). */
+  private spotFree(x: number, y: number): boolean {
+    const a = this.agents;
+    const h = this.hash;
+    const c0 = h.col(x - PERSONAL_SPACE);
+    const c1 = h.col(x + PERSONAL_SPACE);
+    const r0 = h.row(y - PERSONAL_SPACE);
+    const r1 = h.row(y + PERSONAL_SPACE);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = r * h.cols + c;
+        const first = h.start[cell] as number;
+        const end = first + (h.count[cell] as number);
+        for (let p = first; p < end; p++) {
+          const j = h.items[p] as number;
+          const dx = (a.x[j] as number) - x;
+          const dy = (a.y[j] as number) - y;
+          if (dx * dx + dy * dy < PERSONAL_SPACE_2) return false;
+        }
+      }
+    }
+    for (let k = 0; k < this.spawnedCount; k++) {
+      const dx = (this.spawnedX[k] as number) - x;
+      const dy = (this.spawnedY[k] as number) - y;
+      if (dx * dx + dy * dy < PERSONAL_SPACE_2) return false;
+    }
+    return true;
   }
 
   private turnAway(i: number): void {
@@ -1224,6 +1407,9 @@ class PedestrianRun implements Run {
   private assignLanes(): void {
     const a = this.agents;
     const grid = this.model.grid;
+    // Who stands where, for queuedBehind() (positions as the last tick left them).
+    this.markCollides();
+    this.hash.build(this.active, this.activeCount, a.x, a.y, this.collides);
     for (let k = 0; k < this.activeCount; k++) {
       const i = this.active[k] as number;
       const mode = a.mode[i] as number;
@@ -1232,7 +1418,11 @@ class PedestrianRun implements Run {
         const set = this.model.stageSets[a.stageSet[i] as number];
         if (set === undefined) continue;
         const dist = set.field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number));
-        if (dist <= this.decisionDistance) this.decide(i);
+        // Someone who walks up to the back of a line's waiting crowd, or who had to squeeze (held up
+        // for STUCK_AFTER) not far from the lanes, has reached the back of the queue: they decide
+        // where they are (D-080).
+        const stuck = a.stuck[i] as number;
+        if (dist <= this.decisionDistance || (stuck < 0 && dist <= SQUEEZE_DECIDES * this.decisionDistance) || (this.queuedBehind(i, set.field, true) & QUEUE_AHEAD) !== 0) this.decide(i);
       } else if (mode === Mode.NoLane) {
         const lane = this.bestOpenLane(i, -1);
         if (lane >= 0) this.commit(i, lane);
@@ -1385,6 +1575,7 @@ class PedestrianRun implements Run {
     const grid = m.grid;
     const dens = this.densityGrid;
     let walkedSomewhere = false;
+    this.beginPersonalSpace();
     for (let k = 0; k < this.activeCount; k++) {
       const i = this.active[k] as number;
       const state = a.state[i] as number;
@@ -1419,8 +1610,22 @@ class PedestrianRun implements Run {
         } else {
           // Spilled back: stand in the walkable area behind the queue area, roughly in rows.
           const stopAt = ARRIVE_AT_LINE + this.parameters.slotSpacing * (1 + Math.floor((pos - geom.capacity) / geom.perRow));
-          if (dist > stopAt) this.follow(i, geom.field, v0 * factor);
-          else {
+          const blocked = dist > stopAt ? this.queuedBehind(i, geom.field, false) : QUEUE_AHEAD | QUEUE_LEFT | QUEUE_RIGHT;
+          if ((blocked & QUEUE_AHEAD) === 0) {
+            this.follow(i, geom.field, v0 * factor);
+            // Held up by the people standing ahead in the spill-back is queuing, not being stuck.
+            this.want[i] = 0;
+          } else if ((blocked & (QUEUE_LEFT | QUEUE_RIGHT)) !== (QUEUE_LEFT | QUEUE_RIGHT)) {
+            // Someone in front, but room diagonally ahead: the waiting crowd fills out sideways
+            // (odd ids try left first, even ids right) instead of growing back along the path.
+            const left = (blocked & QUEUE_LEFT) === 0 && ((i & 1) === 1 || (blocked & QUEUE_RIGHT) !== 0);
+            const ux = this.dirX;
+            const uy = this.dirY;
+            const sx = left ? (ux - uy) * SQRT_HALF : (ux + uy) * SQRT_HALF;
+            const sy = left ? (ux + uy) * SQRT_HALF : (uy - ux) * SQRT_HALF;
+            const step = v0 * factor * TICK_SECONDS;
+            if (!this.tryMove(i, x0 + sx * step, y0 + sy * step)) this.still(i);
+          } else {
             this.still(i);
             // Standing in the spill-back behind the queue area: physically in the line.
             if (Number.isNaN(a.lineJoin[i] as number)) a.lineJoin[i] = this.sim.now;
@@ -1430,15 +1635,18 @@ class PedestrianRun implements Run {
         const lane = a.lane[i] as number;
         const geom = m.lanes[lane] as LaneGeometry;
         const slot = Math.min(Math.max(0, a.queuePos[i] as number), geom.capacity - 1);
-        const reached = this.straight(i, geom.slotX[slot] as number, geom.slotY[slot] as number, v0);
+        // Walking up the line to their place they steer around the people standing in it.
+        const reached = this.straight(i, geom.slotX[slot] as number, geom.slotY[slot] as number, v0, true);
         if (reached && a.ready[i] === 0) {
           // In the physical line: moving up from here is visual only (D-004), so the agent is ready.
+          // It is served after the people standing in front of it and before anyone still walking
+          // to the line, who could otherwise only reach their place through it (D-080).
           a.ready[i] = 1;
-          this.bank.markReady(lane, i);
+          this.bank.markReadyInLine(lane, i);
         }
       } else if (mode === Mode.Service) {
         const geom = m.lanes[a.lane[i] as number] as LaneGeometry;
-        this.straight(i, geom.serviceX, geom.serviceY, v0);
+        this.straight(i, geom.serviceX, geom.serviceY, v0, false);
       } else if (mode === Mode.ExitCar || mode === Mode.ToCar) {
         // Inside the lot, off the walking grid: a straight walk at free speed.
         walkedSomewhere = true;
@@ -1463,8 +1671,367 @@ class PedestrianRun implements Run {
         this.still(i);
       }
     }
+    this.resolveOverlaps();
+    this.updateStuck();
     if (walkedSomewhere) this.lastProgress = this.sim.now;
     if (this.crossingWait) this.countOnCrossings();
+  }
+
+  // --- Personal space (crowd.ts, D-080) ---
+
+  /** Records who takes part and where everyone starts, and hashes the start positions for steering. */
+  private beginPersonalSpace(): void {
+    const a = this.agents;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      this.startX[i] = a.x[i] as number;
+      this.startY[i] = a.y[i] as number;
+      this.want[i] = 0;
+    }
+    // The hash built by assignLanes() still holds: nobody has moved since, and everyone it holds
+    // still takes part (commitments only change ranks).
+    this.markCollides();
+  }
+
+  /** collides and rank of every active agent, from its current state and mode. */
+  private markCollides(): void {
+    const a = this.agents;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      const st = a.state[i] as number;
+      const mode = a.mode[i] as number;
+      const on = (st === AgentState.Walking || st === AgentState.Queuing || st === AgentState.InService) && mode !== Mode.Done;
+      this.collides[i] = on ? 1 : 0;
+      if (!on) continue;
+      let r = RANK_WALKER;
+      if (st === AgentState.InService || mode === Mode.Service) r = RANK_SERVICE;
+      else if (mode === Mode.InLine) {
+        // Standing at its place in the line it never moves for others; walking to it (also moving
+        // up when the line advances) it steers around the people standing there.
+        const geom = this.model.lanes[a.lane[i] as number] as LaneGeometry;
+        const slot = Math.min(Math.max(0, a.queuePos[i] as number), geom.capacity - 1);
+        const dx = (geom.slotX[slot] as number) - (a.x[i] as number);
+        const dy = (geom.slotY[slot] as number) - (a.y[i] as number);
+        r = a.ready[i] === 1 && dx * dx + dy * dy <= SLOT_REACHED * SLOT_REACHED ? RANK_FIXED : RANK_TO_SLOT;
+      }
+      else if (st === AgentState.Queuing) r = RANK_COMMITTED;
+      this.rank[i] = r;
+    }
+  }
+
+  /**
+   * Bends the unit direction (ux, uy) of agent i, walking at `speed`, around the people just ahead
+   * (crowd.ts); writes the result (length at most 1) to steerX, steerY.
+   */
+  private steer(i: number, ux: number, uy: number, speed: number): void {
+    const a = this.agents;
+    this.steerX = ux;
+    this.steerY = uy;
+    if ((a.stuck[i] as number) < 0) return;
+    const h = this.hash;
+    const start = h.start;
+    const count = h.count;
+    const items = h.items;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    // Right-hand side of the walking direction in the y-down picture.
+    const px = -uy;
+    const py = ux;
+    let side = 0;
+    let brake = 0;
+    let pushX = 0;
+    let pushY = 0;
+    let seen = 0;
+    const cx = h.col(x);
+    const cy = h.row(y);
+    const c0 = cx > 0 ? cx - 1 : 0;
+    const c1 = cx < h.cols - 1 ? cx + 1 : cx;
+    const r0 = cy > 0 ? cy - 1 : 0;
+    const r1 = cy < h.rows - 1 ? cy + 1 : cy;
+    const slow = speed > 0.1 ? speed : 0.1;
+    // Someone committed to a lane does not wait for committed people further back in their FIFOs:
+    // they make way (resolveOverlaps).
+    const committed = this.rank[i] === RANK_COMMITTED;
+    const myPos = a.queuePos[i] as number;
+    scan: for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = r * h.cols + c;
+        const first = start[cell] as number;
+        const end = first + (count[cell] as number);
+        for (let p = first; p < end; p++) {
+          const j = items[p] as number;
+          if (j === i || (a.stuck[j] as number) < 0) continue;
+          if (committed && this.rank[j] === RANK_COMMITTED && (a.queuePos[j] as number) > myPos) continue;
+          const rx = (a.x[j] as number) - x;
+          const ry = (a.y[j] as number) - y;
+          const d2 = rx * rx + ry * ry;
+          if (d2 >= AVOID_RADIUS_2 || d2 < 1e-12) continue;
+          if (++seen > MAX_NEIGHBOURS) break scan;
+          const d = Math.sqrt(d2);
+          if (d < PERSONAL_SPACE) {
+            const f = (PERSONAL_SPACE - d) / (PERSONAL_SPACE * d);
+            pushX -= rx * f;
+            pushY -= ry * f;
+          }
+          const along = (rx * ux + ry * uy) / d;
+          if (along <= 0) continue;
+          // Only someone we are closing in on is in the way (not someone walking ahead as fast).
+          const closing = speed * along - ((a.vx[j] as number) * rx + (a.vy[j] as number) * ry) / d;
+          if (closing <= 0) continue;
+          const near = d <= PERSONAL_SPACE ? 1 : (AVOID_RADIUS - d) / (AVOID_RADIUS - PERSONAL_SPACE);
+          const w = near * (closing < slow ? closing / slow : 1);
+          const lateral = (rx * px + ry * py) / d;
+          // Pass on the side away from them; someone dead ahead is passed keeping to the right.
+          side += (lateral > 0.05 ? -1 : 1) * w * along;
+          brake += w * along * along;
+        }
+      }
+    }
+    if (seen === 0) return;
+    if (side > 1) side = 1;
+    else if (side < -1) side = -1;
+    if (brake > 1) brake = 1;
+    let sx = ux * (1 - AVOID_BRAKE * brake) + px * AVOID_SIDE * side + pushX * AVOID_PUSH;
+    let sy = uy * (1 - AVOID_BRAKE * brake) + py * AVOID_SIDE * side + pushY * AVOID_PUSH;
+    // Never backwards along the walking direction.
+    const fwd = sx * ux + sy * uy;
+    if (fwd < 0) {
+      sx -= ux * fwd;
+      sy -= uy * fwd;
+    }
+    const len2 = sx * sx + sy * sy;
+    if (len2 > 1) {
+      const len = Math.sqrt(len2);
+      sx /= len;
+      sy /= len;
+    }
+    this.steerX = sx;
+    this.steerY = sy;
+  }
+
+  /**
+   * Who stands in agent i's way (D-080), as bits: QUEUE_AHEAD if someone is right in front of it
+   * (within QUEUE_GAP, in a corridor two bodies wide along the field's direction), QUEUE_LEFT and
+   * QUEUE_RIGHT for the same corridors turned 45° either way. Only people waiting for a lane (or in
+   * a line or in service) count, and of those waiting not the ones further back in the FIFOs than i
+   * (they make way, resolveOverlaps). A `walker` (not committed yet) only asks about straight ahead.
+   * Leaves the field's direction in dirX, dirY.
+   */
+  private queuedBehind(i: number, field: FlowField, walker: boolean): number {
+    const a = this.agents;
+    const grid = this.model.grid;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    const next = field.next[grid.cellAt(x, y)] ?? -1;
+    if (next < 0) return 0;
+    let ux = grid.centreX(next) - x;
+    let uy = grid.centreY(next) - y;
+    const len = Math.sqrt(ux * ux + uy * uy);
+    if (len <= 1e-9) return 0;
+    ux /= len;
+    uy /= len;
+    this.dirX = ux;
+    this.dirY = uy;
+    // The two diagonals.
+    const lx = (ux - uy) * SQRT_HALF;
+    const ly = (ux + uy) * SQRT_HALF;
+    const qx = (ux + uy) * SQRT_HALF;
+    const qy = (uy - ux) * SQRT_HALF;
+    const h = this.hash;
+    const start = h.start;
+    const count = h.count;
+    const items = h.items;
+    const myPos = a.queuePos[i] as number;
+    const c0 = h.col(x - QUEUE_GAP);
+    const c1 = h.col(x + QUEUE_GAP);
+    const r0 = h.row(y - QUEUE_GAP);
+    const r1 = h.row(y + QUEUE_GAP);
+    let mask = 0;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = r * h.cols + c;
+        const first = start[cell] as number;
+        const end = first + (count[cell] as number);
+        for (let p = first; p < end; p++) {
+          const j = items[p] as number;
+          if (j === i) continue;
+          const rx = (a.x[j] as number) - x;
+          const ry = (a.y[j] as number) - y;
+          const d2 = rx * rx + ry * ry;
+          if (d2 >= QUEUE_GAP_2 || d2 < 1e-12) continue;
+          const rj = this.rank[j] as number;
+          // Walkers (not committed yet) make way for anyone waiting, so they never hold up a queue.
+          if (rj < RANK_COMMITTED) continue;
+          // For a walker, only people standing in a line or its spill-back (or waiting for a failed
+          // stage to reopen) are the back of a queue, not a crowd that is still walking, nor new
+          // arrivals standing where they appeared.
+          if (walker && ((Number.isNaN(a.lineJoin[j] as number) && a.mode[j] !== Mode.NoLane) || (a.vx[j] as number) * (a.vx[j] as number) + (a.vy[j] as number) * (a.vy[j] as number) > QUEUE_STANDING_2)) continue;
+          if (!walker && rj === RANK_COMMITTED) {
+            // Further back (equal places in different lanes: the higher id) does not hold i up.
+            const pj = a.queuePos[j] as number;
+            if (pj > myPos || (pj === myPos && j > i)) continue;
+          }
+          if (inCorridor(rx, ry, ux, uy)) mask |= QUEUE_AHEAD;
+          if (walker) continue;
+          if (inCorridor(rx, ry, lx, ly)) mask |= QUEUE_LEFT;
+          if (inCorridor(rx, ry, qx, qy)) mask |= QUEUE_RIGHT;
+        }
+      }
+    }
+    return mask;
+  }
+
+  /**
+   * Pushes apart every pair closer than PERSONAL_SPACE, a few passes in id order (crowd.ts). The
+   * first pass looks at everyone; later passes only at people moved in the pass before (a pair is
+   * looked at once: from its lower id, or from the moved one if only one of them moved).
+   */
+  private resolveOverlaps(): void {
+    const a = this.agents;
+    const h = this.hash;
+    const start = h.start;
+    const count = h.count;
+    const items = h.items;
+    const rank = this.rank;
+    const dirty = this.dirty;
+    const moved = this.movedNow;
+    this.markCollides();
+    // Two people who were apart and have not moved since are still apart: the first pass looks at
+    // whoever moved this tick or was left unsettled by the last tick's correction.
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      dirty[i] = a.unsettled[i] === 1 || a.x[i] !== this.startX[i] || a.y[i] !== this.startY[i] ? 1 : 0;
+      a.unsettled[i] = 0;
+    }
+    for (let pass = 0; pass < CORRECTION_PASSES; pass++) {
+      // The hash from assignLanes() holds people where they stood before moving: rebuild.
+      h.build(this.active, this.activeCount, a.x, a.y, this.collides);
+      if (h.size < 2) {
+        for (let k = 0; k < this.activeCount; k++) dirty[this.active[k] as number] = 0;
+        return;
+      }
+      let any = false;
+      for (let k = 0; k < this.activeCount; k++) {
+        const i = this.active[k] as number;
+        if (dirty[i] !== 1 || this.collides[i] !== 1 || (a.stuck[i] as number) < 0) continue;
+        const ri = rank[i] as number;
+        const xi = a.x[i] as number;
+        const yi = a.y[i] as number;
+        // Cells touched by the disc of radius PERSONAL_SPACE around i (at most 2 × 2 of the 1 m cells).
+        const c0 = h.col(xi - PERSONAL_SPACE);
+        const c1 = h.col(xi + PERSONAL_SPACE);
+        const r0 = h.row(yi - PERSONAL_SPACE);
+        const r1 = h.row(yi + PERSONAL_SPACE);
+        let seen = 0;
+        scan: for (let r = r0; r <= r1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            const cell = r * h.cols + c;
+            const first = start[cell] as number;
+            const end = first + (count[cell] as number);
+            for (let p = first; p < end; p++) {
+              const j = items[p] as number;
+              if (j === i || (dirty[j] === 1 && j < i) || (a.stuck[j] as number) < 0) continue;
+              const rx = (a.x[j] as number) - (a.x[i] as number);
+              const ry = (a.y[j] as number) - (a.y[i] as number);
+              const d2 = rx * rx + ry * ry;
+              if (d2 >= PERSONAL_SPACE_2) continue;
+              if (++seen > MAX_NEIGHBOURS) {
+                // Too crowded to look at everyone this time: look again next tick.
+                a.unsettled[i] = 1;
+                break scan;
+              }
+              const rj = rank[j] as number;
+              if (ri >= RANK_FIXED && rj >= RANK_FIXED) continue;
+              let nx: number;
+              let ny: number;
+              let d: number;
+              if (d2 < 1e-12) {
+                const t = (i + j) & 7;
+                nx = TIE_X[t] as number;
+                ny = TIE_Y[t] as number;
+                d = 0;
+              } else {
+                d = Math.sqrt(d2);
+                nx = rx / d;
+                ny = ry / d;
+              }
+              const overlap = PERSONAL_SPACE - d;
+              let wi: number;
+              if (ri !== rj) wi = ri < rj ? 1 : 0;
+              else if (ri === RANK_COMMITTED && a.queuePos[i] !== a.queuePos[j]) {
+                // Two people waiting for a lane: whoever has more people ahead of them in their FIFO
+                // makes way, so a waiting crowd sorts itself into the order in which it is served.
+                wi = (a.queuePos[i] as number) > (a.queuePos[j] as number) ? 1 : 0;
+              } else wi = 0.5;
+              const wj = 1 - wi;
+              if (wi > 0 && this.displace(i, -nx * overlap * wi, -ny * overlap * wi)) {
+                moved[i] = 1;
+                any = true;
+              }
+              if (wj > 0 && this.displace(j, nx * overlap * wj, ny * overlap * wj)) {
+                moved[j] = 1;
+                any = true;
+              }
+            }
+          }
+        }
+      }
+      const last = pass === CORRECTION_PASSES - 1;
+      for (let k = 0; k < this.activeCount; k++) {
+        const i = this.active[k] as number;
+        dirty[i] = last ? 0 : (moved[i] as number);
+        if (last && moved[i] === 1) a.unsettled[i] = 1;
+        moved[i] = 0;
+      }
+      if (!any) return;
+    }
+  }
+
+  /** Moves agent i by (dx, dy), or by one component, if that stays on walkable cells (off the grid: freely). */
+  private displace(i: number, dx: number, dy: number): boolean {
+    const a = this.agents;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    const mode = a.mode[i] as number;
+    let nx = x + dx;
+    let ny = y + dy;
+    if (mode !== Mode.ExitCar && mode !== Mode.ToCar && !this.canStand(x, y, nx, ny)) {
+      if (this.canStand(x, y, nx, y)) ny = y;
+      else if (this.canStand(x, y, x, ny)) nx = x;
+      else return false;
+    }
+    a.vx[i] = (a.vx[i] as number) + (nx - x) / TICK_SECONDS;
+    a.vy[i] = (a.vy[i] as number) + (ny - y) / TICK_SECONDS;
+    a.x[i] = nx;
+    a.y[i] = ny;
+    return true;
+  }
+
+  private canStand(x0: number, y0: number, x1: number, y1: number): boolean {
+    if (!this.model.grid.isWalkableAt(x1, y1)) return false;
+    return !(this.crossingWait && this.waitsAtCrossing(x0, y0, x1, y1));
+  }
+
+  /** Counts how long each agent has been held up while trying to walk; starts and ends squeezing through. */
+  private updateStuck(): void {
+    const a = this.agents;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      const s = a.stuck[i] as number;
+      if (s < 0) {
+        a.stuck[i] = s + TICK_SECONDS < 0 ? s + TICK_SECONDS : 0;
+        continue;
+      }
+      const want = this.want[i] as number;
+      if (want <= 0 || this.collides[i] !== 1) {
+        a.stuck[i] = 0;
+        continue;
+      }
+      const dx = (a.x[i] as number) - (this.startX[i] as number);
+      const dy = (a.y[i] as number) - (this.startY[i] as number);
+      if (dx * dx + dy * dy >= 0.0625 * want * want) a.stuck[i] = 0;
+      else a.stuck[i] = s + TICK_SECONDS >= STUCK_AFTER ? -SQUEEZE_TIME : s + TICK_SECONDS;
+    }
   }
 
   /** Marks the crossings with a pedestrian on them (cars stop for them in the vehicle tick). */
@@ -1541,6 +2108,12 @@ class PedestrianRun implements Run {
       return false;
     }
     const f = step / len;
+    this.want[i] = step;
+    this.steer(i, dx / len, dy / len, speed);
+    const sx = this.steerX;
+    const sy = this.steerY;
+    const steered = sx * len !== dx || sy * len !== dy;
+    if (steered && this.tryMove(i, x + sx * step, y + sy * step)) return true;
     if (this.tryMove(i, x + dx * f, y + dy * f)) return true;
     if (this.tryMove(i, tx, ty)) return true;
     if (this.tryMove(i, x + dx * f, y)) return true;
@@ -1549,8 +2122,8 @@ class PedestrianRun implements Run {
     return false;
   }
 
-  /** Straight move towards a target at the given speed; true once the target is reached. */
-  private straight(i: number, tx: number, ty: number, speed: number): boolean {
+  /** Straight move towards a target at the given speed (steering around people if `avoid`); true once the target is reached. */
+  private straight(i: number, tx: number, ty: number, speed: number, avoid: boolean): boolean {
     const a = this.agents;
     const x = a.x[i] as number;
     const y = a.y[i] as number;
@@ -1562,9 +2135,16 @@ class PedestrianRun implements Run {
       return true;
     }
     const step = speed * TICK_SECONDS;
+    if (avoid) this.want[i] = step < len ? step : len;
     if (step >= len) {
       if (this.tryMove(i, tx, ty)) return true;
-    } else if (this.tryMove(i, x + (dx * step) / len, y + (dy * step) / len)) return false;
+    } else {
+      if (avoid) {
+        this.steer(i, dx / len, dy / len, speed);
+        if ((this.steerX * len !== dx || this.steerY * len !== dy) && this.tryMove(i, x + this.steerX * step, y + this.steerY * step)) return false;
+      }
+      if (this.tryMove(i, x + (dx * step) / len, y + (dy * step) / len)) return false;
+    }
     // Blocked (should not happen on a walkable queue line): fall back to the lane's flow field.
     const lane = a.lane[i] as number;
     if (lane >= 0) this.follow(i, (this.model.lanes[lane] as LaneGeometry).field, speed);

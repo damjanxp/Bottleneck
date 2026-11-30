@@ -251,4 +251,30 @@ describe("scan failures and lane failure", () => {
     expect(bank.inService(0)).toBe(1);
     expect(bank.waits(0)).toEqual([3]); // the wait runs from commit, not from reaching the head
   });
+
+  it("markReadyInLine serves people in the order they stand in the line, waits still from commit (D-080)", () => {
+    // eslint-disable-next-line prefer-const
+    let bank: LaneBank;
+    const sim = new Simulation<number>(new Map<number, EventHandler<number>>([[EventKind.ServiceComplete, (e) => bank.handleServiceComplete(e)]]));
+    const started: number[] = [];
+    bank = new LaneBank(sim, { serviceTime: () => 2, onServiceStart: (agent) => started.push(agent), onLeave: () => {} }, 1);
+    bank.fail(0); // closed: nobody is served while the line forms
+    bank.commit(0, 1, false);
+    bank.commit(0, 2, false);
+    bank.commit(0, 3, false);
+    sim.runUntil(1);
+    bank.markReadyInLine(0, 3); // 3 reaches the line first: ahead of 1 and 2, who are still walking
+    sim.runUntil(2);
+    bank.markReadyInLine(0, 1); // then 1: behind 3, ahead of 2
+    const order: number[] = [];
+    bank.forEachQueued(0, (agent, _position, ready) => order.push(ready ? agent : -agent));
+    expect(order).toEqual([3, 1, -2]);
+    sim.runUntil(3);
+    bank.reopen(0);
+    bank.markReadyInLine(0, 2);
+    sim.runUntil(20);
+    expect(started).toEqual([3, 1, 2]);
+    expect(bank.waits(0)).toEqual([3, 5, 7]); // each from its own commit at t = 0
+    expect(bank.metrics(0).littleLawError).toBeLessThan(1e-9);
+  });
 });
