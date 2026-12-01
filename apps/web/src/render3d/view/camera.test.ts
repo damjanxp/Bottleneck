@@ -142,3 +142,15 @@ describe("camera maths", () => {
     expect(angleDelta(3, -3)).toBeCloseTo(2 * Math.PI - 6, 9);
   });
 });
+
+describe("camera rig: overview heading", () => {
+  it("looks from the south-south-east (three-quarter view) and the lens is 40°", () => {
+    const r = rig();
+    r.fit(B);
+    expect(r.camera.fov).toBe(40);
+    const off = r.camera.position.clone().sub(new THREE.Vector3(200, 0, 135));
+    const heading = Math.atan2(off.x, off.z) * (180 / Math.PI);
+    expect(heading).toBeGreaterThan(10);
+    expect(heading).toBeLessThan(20);
+  });
+});

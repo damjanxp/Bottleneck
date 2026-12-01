@@ -80,6 +80,20 @@ export const RandomStream = {
   SpawnOffset: 16,
   /** Service time at a gate group's manual lane (after a second scan failure). */
   ManualServiceTime: 17,
+  /** Realistic behaviour (D-081, behaviour.ts): a group's pace (hurried, normal, relaxed). */
+  Pace: 18,
+  /** Knots of a person's smooth sideways meander. */
+  Meander: 19,
+  /** Activity segments (phone, looking around, talking) and their durations; index = the person's draw counter. */
+  Activity: 20,
+  /** Whether a group looks around at points of interest first, and which. */
+  Detour: 21,
+  /** Whether a walking group arrives split (a meet-up), the delay, and greeting times. */
+  MeetUp: 22,
+  /** Estimation error of the queue lengths a person sees when choosing a lane. */
+  LanePerception: 23,
+  /** When a burst's groups get off and through which door. */
+  BurstUnload: 24,
 } as const;
 export type RandomStream = (typeof RandomStream)[keyof typeof RandomStream];
 

@@ -5,7 +5,8 @@
  * This file owns the WebGL renderer, the scene, the render loop (on demand: continuously while
  * playing or while the camera moves), resizing, clicks on lanes, the density overlay and the map
  * image on the ground. The scene's content comes from the parts in contracts.ts:
- * venueScene.ts (the map), crowd.ts (people and cars), cameraRig.ts and lighting.ts.
+ * venueScene.ts (the map), crowd.ts (people and cars), cameraRig.ts and lighting.ts. Frames are
+ * drawn through post/pipeline.ts (ambient occlusion, bloom, tone mapping; adaptive quality).
  */
 
 import * as THREE from "three";
@@ -17,9 +18,10 @@ import { EXTRAPOLATE_BELOW_SPEED, extrapolationSeconds } from "../sim/extrapolat
 import { RollingSamples } from "../sim/rolling.ts";
 import type { Snapshot } from "../sim/SimController.ts";
 import { buildCameraRig } from "./cameraRig.ts";
-import { FLOOR_Y, type CameraPreset, type CameraRig, type CrowdLayer, type Lighting, type Theme3D, type VenueScene } from "./contracts.ts";
+import { FLOOR_Y, type CameraPreset, type CameraRig, type CrowdLayer, type Theme3D, type VenueScene } from "./contracts.ts";
 import { buildCrowdLayer } from "./crowd.ts";
-import { buildLighting } from "./lighting.ts";
+import { buildLighting, type SkyLighting } from "./lighting.ts";
+import { PostPipeline, TONE_MAPPING } from "./post/pipeline.ts";
 import { buildVenueScene } from "./venueScene.ts";
 
 const CLICK_SLOP_PX = 5;
@@ -41,7 +43,9 @@ export class Venue3DRenderer {
   private readonly scene = new THREE.Scene();
   private readonly theme: Theme3D;
   private readonly rig: CameraRig;
-  private readonly lighting: Lighting;
+  private readonly lighting: SkyLighting;
+  /** Post-processing and the quality level (dev: `__bottleneck3d.post.setQuality("low", true)`). */
+  readonly post: PostPipeline;
   private readonly crowd: CrowdLayer;
   private venueScene: VenueScene | null = null;
   private lanes: LaneLayout[] = [];
@@ -54,6 +58,8 @@ export class Venue3DRenderer {
   private rafId = 0;
   private lastFrameAt = 0;
   private lastTickAt = 0;
+  /** Time of the previous frame while animating continuously (0 otherwise), for the quality monitor. */
+  private lastAnimatedAt = 0;
   private destroyed = false;
   private readonly frameIntervals = new RollingSamples(300);
   private readonly renderTimes = new RollingSamples(300);
@@ -73,6 +79,12 @@ export class Venue3DRenderer {
     this.crowd = buildCrowdLayer(WORLD_THEME);
     this.crowd.group.position.y = FLOOR_Y;
     this.scene.add(this.lighting.group, this.crowd.group);
+    this.post = new PostPipeline(renderer, this.scene, this.rig.camera);
+    this.post.onQualityChange = () => {
+      this.applyQuality();
+      this.handleResize();
+    };
+    this.applyQuality();
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
   }
 
@@ -80,11 +92,13 @@ export class Venue3DRenderer {
     const canvas = document.createElement("canvas");
     canvas.className = "block h-full w-full touch-none select-none";
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); // the post pipeline caps it per quality level
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCF with a blur radius (light.shadow.radius) gives soft edges; PCFSoftShadowMap is gone in three r18x.
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // Neutral keeps the lane and state colours true (ACES shifts saturated reds and greens).
+    renderer.toneMapping = TONE_MAPPING;
     host.appendChild(canvas);
     const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
     const r = new Venue3DRenderer(host, renderer, dark);
@@ -117,6 +131,7 @@ export class Venue3DRenderer {
     this.scene.add(vs.group);
     vs.setLaneStates(this.laneStates);
     this.crowd.setCarLength(vehicleLayout?.carLength ?? 4.5);
+    this.crowd.setLanes(lanes);
     this.lighting.attach(this.scene, vs.bounds);
     this.rig.fit(vs.bounds);
     this.updateTimeOfDay();
@@ -276,6 +291,7 @@ export class Venue3DRenderer {
     this.venueScene?.dispose();
     this.crowd.dispose();
     this.lighting.dispose();
+    this.post.dispose();
     this.rig.dispose();
     this.disposeHeat();
     void this.setBackgroundImage(null, null);
@@ -290,6 +306,16 @@ export class Venue3DRenderer {
   private updateTimeOfDay(): void {
     const t = this.snapshot?.time ?? 0;
     this.lighting.setTimeOfDay((((this.referenceMinutes + t / 60) % 1440) + 1440) % 1440);
+    this.venueScene?.setNight(this.lighting.night);
+    this.renderer.toneMappingExposure = this.lighting.exposure;
+    this.post.setNight(this.lighting.night);
+  }
+
+  /** Shadow map size and blur for the current quality level. */
+  private applyQuality(): void {
+    const s = this.post.qualitySettings;
+    this.lighting.setShadowQuality({ mapSize: s.shadowMapSize, radius: s.shadowRadius });
+    this.markDirty();
   }
 
   private requestFrame(): void {
@@ -308,8 +334,11 @@ export class Venue3DRenderer {
     if (!this.dirty && !animating) {
       this.lastFrameAt = 0;
       this.lastTickAt = 0;
+      this.lastAnimatedAt = 0;
       return;
     }
+    if (animating && this.lastAnimatedAt > 0) this.post.recordFrameInterval(now - this.lastAnimatedAt, now);
+    this.lastAnimatedAt = animating ? now : 0;
     if (this.playing && this.lastFrameAt > 0) this.frameIntervals.add(now - this.lastFrameAt);
     this.lastFrameAt = this.playing ? now : 0;
     const t0 = performance.now();
@@ -317,7 +346,9 @@ export class Venue3DRenderer {
     const dt = snap && this.speed < EXTRAPOLATE_BELOW_SPEED ? extrapolationSeconds((now - snap.receivedAt) / 1000, this.speed, this.playing) : 0;
     this.updateViewScale();
     this.crowd.update(snap, dt, this.playing ? realDt : 0);
-    this.renderer.render(this.scene, this.rig.camera);
+    this.lighting.setViewDistance(this.rig.camera.position.distanceTo(this.rig.target));
+    this.lighting.updateEnvironment(this.renderer);
+    this.post.render();
     this.renderTimes.add(performance.now() - t0);
     this.dirty = false;
     if (animating) this.requestFrame();
@@ -337,6 +368,7 @@ export class Venue3DRenderer {
     const r = this.host.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return;
     this.renderer.setSize(r.width, r.height, false);
+    this.post.setSize(r.width, r.height);
     this.rig.setAspect(r.width, r.height);
     this.markDirty();
   }

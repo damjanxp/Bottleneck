@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lightLevels, newLightLevels, newRgb, newSunPosition, skyColor, solarPosition } from "./sun.ts";
+import { lightLevels, newLightLevels, newRgb, newSunPosition, skyColor, solarPosition, zenithColor } from "./sun.ts";
 
 const at = (h: number, m = 0) => h * 60 + m;
 const sun = (minutes: number) => solarPosition(minutes, newSunPosition());
@@ -64,7 +64,9 @@ describe("light levels", () => {
     expect(noon.lampIntensity).toBe(0);
     const night = lv(at(22));
     expect(night.keyIsSun).toBe(false);
-    expect(night.lampIntensity).toBeGreaterThan(0.5);
+    expect(night.lampIntensity).toBeGreaterThan(0.25);
+    expect(night.night).toBe(1);
+    expect(noon.night).toBe(0);
     // Legible at 22:00: total fill stays well above zero.
     expect(night.hemiIntensity + night.lampIntensity + night.keyIntensity).toBeGreaterThan(1.2);
   });
@@ -76,6 +78,8 @@ describe("light levels", () => {
       expect(Math.abs(cur.keyIntensity - prev.keyIntensity)).toBeLessThan(0.15);
       expect(Math.abs(cur.hemiIntensity - prev.hemiIntensity)).toBeLessThan(0.05);
       expect(Math.abs(cur.lampIntensity - prev.lampIntensity)).toBeLessThan(0.05);
+      expect(Math.abs(cur.exposure - prev.exposure)).toBeLessThan(0.02);
+      expect(Math.abs(cur.night - prev.night)).toBeLessThan(0.05);
       prev = cur;
     }
   });
@@ -83,5 +87,37 @@ describe("light levels", () => {
   it("warms the sun near the horizon", () => {
     const evening = lv(at(18, 45));
     expect(evening.key.b).toBeLessThan(evening.key.r * 0.7);
+  });
+});
+
+describe("sky gradient and exposure", () => {
+  const el = (m: number) => sun(m).elevation;
+
+  it("keeps the zenith blue and darker than the horizon at sunset", () => {
+    const z = zenithColor(el(at(19, 25)), false, newRgb());
+    const h = skyColor(el(at(19, 25)), false, newRgb());
+    expect(z.b).toBeGreaterThan(z.r);
+    expect(luma(z)).toBeLessThan(luma(h));
+  });
+
+  it("keeps the evening fill neutral or cool, never orange (no muddy ground)", () => {
+    const l = lightLevels(el(at(19)), false, newLightLevels());
+    expect(l.hemiSky.b).toBeGreaterThanOrEqual(l.hemiSky.r * 0.95);
+    // The ground bounce is not brown: green at least as strong as red.
+    expect(l.hemiGround.g).toBeGreaterThanOrEqual(l.hemiGround.r);
+  });
+
+  it("raises the exposure at dusk and night for legibility", () => {
+    const noon = lightLevels(el(at(13)), false, newLightLevels());
+    const night = lightLevels(el(at(22)), false, newLightLevels());
+    expect(night.exposure).toBeGreaterThan(noon.exposure);
+    expect(noon.exposure).toBeLessThan(1);
+    expect(noon.envIntensity).toBeGreaterThan(night.envIntensity);
+  });
+
+  it("glows around the sun at sunset more than at noon, and not at all at midnight", () => {
+    const g = (m: number) => lightLevels(el(m), false, newLightLevels()).sunGlow;
+    expect(g(at(19, 20))).toBeGreaterThan(g(at(13)));
+    expect(g(at(0))).toBe(0);
   });
 });

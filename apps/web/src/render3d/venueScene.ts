@@ -1,25 +1,39 @@
 /**
- * The venue as a stylised low-poly 3D scene (3D trial, D-079; contract in contracts.ts):
+ * The venue as a 3D scene (D-079; contract in contracts.ts), polished to look like a real place:
  *
- * - a large ground plane, the walkable areas as slightly raised paved floors (with holes and a
- *   5 m paving grid made in code), destinations as green floors with an edge;
- * - obstacles extruded to `obstacle.height` (else a default by kind: building, wall, kiosk,
- *   water, flat), with a darker roof and edge lines; walls cast and receive shadows;
+ * - ground: tiled grass with soft patches (scenery/ground.ts); walkable floors in paving with a
+ *   faint 5 m joint grid; destinations in the same paving, tinted green; roads, aisles and car
+ *   parks in asphalt (all procedural textures with world-space UVs, scenery/textures.ts);
+ * - buildings with façades, windows that light up at night, shop fronts, doors, parapets and
+ *   rooftop units; halls with a standing-seam roof; walls in cast concrete (scenery/buildings.ts);
  * - the queueing furniture per lane (map/lanes.ts) and roads, car parks, crossings and barriers
- *   (map/vehicles.ts);
- * - sources as bus-stop shelters with a ring on the floor.
+ *   (map/vehicles.ts); sources as bus-stop shelters with a ring on the floor;
+ * - scenery (decoration only, never read by the simulation): trees and bushes, street lamps,
+ *   benches, bins, bollards and signposts, a stage in each destination, entrance arches and flags,
+ *   food stands and toilets, stewards at the lanes (scenery/*.ts).
  *
- * Static geometry is merged into one mesh per material (map/geometry.ts Batcher); repeated small
- * parts are instanced. Everything is built in code (no loaders, no fetches; D-009).
+ * Static geometry is merged into one mesh per material (map/geometry.ts Batcher); props of many
+ * colours share one vertex-coloured material; repeated things are instanced. Placement is
+ * deterministic (hashes of the venue's ids). Everything is built in code (no loaders, no fetches;
+ * D-009).
  */
 
 import * as THREE from "three";
 import type { BuildVenueScene, VenueScene } from "./contracts.ts";
-import { Batcher, Bounds2, TriangleSink, boxAt, flatPolygon, flatRing, polygonWalls, prism, ribbon, ringEdges, yawOf } from "./map/geometry.ts";
+import { Batcher, Bounds2, TriangleSink, boxAt, flatPolygon, flatRing, polygonWalls, ribbon, yawOf } from "./map/geometry.ts";
 import { buildLanes } from "./map/lanes.ts";
-import { GRID_METRES, LAYER, matte, obstacleHeight, obstacleKind, palette3D, type ObstacleKind } from "./map/style.ts";
-import { floorGridTexture } from "./map/textures.ts";
+import { GRID_METRES, LAYER, matte, palette3D } from "./map/style.ts";
 import { buildVehicles } from "./map/vehicles.ts";
+import { buildObstacles } from "./scenery/buildings.ts";
+import { buildEvent, planEntrances, planStaff, planStages, planStands, type EventPlan } from "./scenery/event.ts";
+import { buildFurniture, planFurniture, type FurniturePlan } from "./scenery/furniture.ts";
+import { buildGround } from "./scenery/ground.ts";
+import { hashString } from "./scenery/hash.ts";
+import { LabelFaces } from "./scenery/labels.ts";
+import { buildNature, planNature, type NaturePlan } from "./scenery/nature.ts";
+import { ColorSink, glowLevel, glowMaterial, propMaterial } from "./scenery/props.ts";
+import { SiteMap, Spacing } from "./scenery/site.ts";
+import { asphaltTextures, pavingTextures } from "./scenery/textures.ts";
 
 /** Ground beyond the venue on every side (metres, at least). */
 const GROUND_MARGIN = 250;
@@ -47,6 +61,27 @@ export function venueBounds(input: Parameters<BuildVenueScene>[0]): VenueScene["
   return b.value();
 }
 
+/** Where the scenery goes (deterministic: the same venue gives the same plan). Exposed for tests. */
+export interface SceneryPlan {
+  nature: NaturePlan;
+  furniture: FurniturePlan;
+  event: EventPlan;
+}
+
+export function planScenery(input: Parameters<BuildVenueScene>[0], site = new SiteMap(input)): SceneryPlan {
+  const bounds = venueBounds(input);
+  const seed = hashString(`${input.venue.id ?? ""}|${input.venue.name}`);
+  const spacing = new Spacing();
+  const entrances = planEntrances(input, site, spacing);
+  const stages = planStages(input, site);
+  const staff = planStaff(input.lanes, site);
+  for (const s of staff) spacing.take(s, 0.5);
+  const stands = planStands(site, spacing, seed);
+  const furniture = planFurniture(input, site, spacing, seed);
+  const nature = planNature(site, bounds, seed);
+  return { nature, furniture, event: { stages, arches: entrances.arches, flags: entrances.flags, stands, staff } };
+}
+
 export const buildVenueScene: BuildVenueScene = (input) => {
   const { venue, lanes, vehicleLayout, theme } = input;
   const pal = palette3D(theme.dark);
@@ -55,87 +90,50 @@ export const buildVenueScene: BuildVenueScene = (input) => {
   const batch = new Batcher();
   const textures: THREE.Texture[] = [];
   const bounds = venueBounds(input);
+  const site = new SiteMap(input);
 
-  // ---- Ground: beyond the venue and every road.
+  // ---- Ground: grass beyond the venue and every road.
   const all = new Bounds2();
   all.add({ x: bounds.minX, y: bounds.minY });
   all.add({ x: bounds.maxX, y: bounds.maxY });
   for (const r of vehicleLayout?.roads ?? venue.roads ?? []) all.addAll(r.points);
-  const size = Math.max(all.maxX - all.minX, all.maxY - all.minY);
-  const margin = Math.max(GROUND_MARGIN, size);
-  const groundMat = matte(pal.ground, 0, { roughness: 1 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(all.maxX - all.minX + 2 * margin, all.maxY - all.minY + 2 * margin), groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set((all.minX + all.maxX) / 2, LAYER.ground, (all.minY + all.maxY) / 2);
-  ground.receiveShadow = true;
-  ground.name = "ground";
-  ground.updateMatrix();
-  ground.matrixAutoUpdate = false;
-  group.add(ground);
+  const allBox = all.value();
+  const size = Math.max(allBox.maxX - allBox.minX, allBox.maxY - allBox.minY);
+  group.add(buildGround(allBox, Math.max(GROUND_MARGIN, size), LAYER.ground, bounds));
 
-  // ---- Walkable floors: paved slabs with a kerb; destinations on top.
-  const grid = floorGridTexture(pal.floor, pal.floorLine);
-  textures.push(grid);
-  const floorMat = matte(0xffffff, 1, { map: grid });
+  // ---- Walkable floors: paved slabs with a kerb; destinations on top in tinted paving.
+  const paving = pavingTextures(GRID_METRES);
+  textures.push(paving.map, paving.normal);
+  const floorMat = matte(pal.floor, 1, { map: paving.map, normalMap: paving.normal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.9 });
   const kerbMat = matte(pal.kerb);
-  const destMat = matte(pal.destination, 2);
+  const destMat = matte(pal.destination, 2, { map: paving.map, normalMap: paving.normal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.85 });
   const destEdgeMat = matte(pal.destinationEdge, 3);
   batch.define(floorMat, { receiveShadow: true, uv: true, name: "floors" });
   batch.define(kerbMat, { receiveShadow: true, name: "kerbs" });
-  batch.define(destMat, { receiveShadow: true, name: "destinations" });
+  batch.define(destMat, { receiveShadow: true, uv: true, name: "destinations" });
   batch.define(destEdgeMat, { receiveShadow: true, name: "destination-edges" });
   const kerbs = new TriangleSink();
   for (const a of venue.walkableAreas) {
-    batch.add(floorMat, flatPolygon(a.polygon, LAYER.floor, GRID_METRES));
+    batch.add(floorMat, flatPolygon(a.polygon, LAYER.floor, 1));
     polygonWalls(a.polygon, LAYER.ground, LAYER.floor, kerbs);
   }
   batch.add(kerbMat, kerbs);
   const destEdges = new TriangleSink();
   for (const d of venue.destinations) {
-    batch.add(destMat, flatPolygon(d.area, LAYER.destination));
+    batch.add(destMat, flatPolygon(d.area, LAYER.destination, 1));
     ribbon(d.area.outer, 0.35, LAYER.destination, true, destEdges);
   }
   batch.add(destEdgeMat, destEdges);
 
-  // ---- Obstacles: extruded blocks by kind.
-  const wallMats: Record<ObstacleKind, { wall: THREE.MeshStandardMaterial; roof: THREE.MeshStandardMaterial }> = {
-    building: { wall: matte(pal.buildingWall), roof: matte(pal.roof) },
-    small: { wall: matte(pal.buildingWall), roof: matte(pal.roof) },
-    wall: { wall: matte(pal.wallBlock), roof: matte(pal.wallBlock) },
-    water: { wall: matte(pal.water, 0, { roughness: 0.25, metalness: 0.1 }), roof: matte(pal.water, 0, { roughness: 0.2, metalness: 0.1 }) },
-    flat: { wall: matte(pal.flatObstacle), roof: matte(pal.flatObstacle) },
-  };
-  // Buildings and kiosks share materials (one draw call each).
-  wallMats.small.wall.dispose();
-  wallMats.small.roof.dispose();
-  wallMats.small = wallMats.building;
-  for (const kind of ["building", "wall", "water", "flat"] as const) {
-    const m = wallMats[kind];
-    const tall = kind === "building" || kind === "wall";
-    batch.define(m.wall, { castShadow: tall, receiveShadow: true, name: `${kind}-walls` });
-    batch.define(m.roof, { castShadow: tall, receiveShadow: true, name: `${kind}-roofs` });
-  }
-  const edgePositions: number[] = [];
-  for (const o of venue.obstacles) {
-    const kind = obstacleKind(o);
-    const h = obstacleHeight(o);
-    const base = kind === "water" || kind === "flat" ? LAYER.floor - 0.02 : 0;
-    const top = kind === "water" || kind === "flat" ? LAYER.floor + h : h;
-    const p = prism(o.polygon, base, top);
-    if (!p) continue;
-    const m = wallMats[kind];
-    batch.add(m.roof, p.top);
-    batch.add(m.wall, p.walls);
-    if (kind !== "water" && kind !== "flat") ringEdges(o.polygon, top + 0.01, edgePositions);
-  }
-  if (edgePositions.length > 0) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(edgePositions, 3));
-    const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: pal.roofEdge }));
-    lines.name = "roof-edges";
-    lines.matrixAutoUpdate = false;
-    group.add(lines);
-  }
+  // ---- Props: one vertex-coloured material for everything static; one glow material for lamps, screens and lights.
+  const props = new ColorSink();
+  const glow = new ColorSink();
+  const propMat = propMaterial();
+  const glowMat = glowMaterial();
+  const labels = new LabelFaces();
+
+  // ---- Obstacles: buildings, halls, walls, water, flat areas.
+  const buildings = buildObstacles(venue.obstacles, site, pal, batch, props, glow, textures);
 
   // ---- Sources: a bus-stop shelter facing the venue, a ring on the floor.
   const sourceMat = matte(pal.source, 0, { roughness: 0.5 });
@@ -153,27 +151,73 @@ export const buildVenueScene: BuildVenueScene = (input) => {
     const back = { x: p.x - f.x * 1.6, y: p.y - f.y * 1.6 };
     const yaw = yawOf(f.x, f.y);
     batch.add(sourceRingMat, flatRing(p.x, p.y, 1.4, 1.8, LAYER.floorMark));
-    // Panel across the facing direction (local z), roof over it, two posts.
+    // Panel across the facing direction (local z), roof over it, two posts, a bench inside.
     batch.add(sourceMat, boxAt(0.08, 2.1, 2.6, back.x, LAYER.floor, back.y, yaw));
     batch.add(sourceMat, boxAt(1.5, 0.12, 3.0, back.x + f.x * 0.6, LAYER.floor + 2.3, back.y + f.y * 0.6, yaw));
     for (const side of [1, -1]) {
       const n = { x: -f.y * side * 1.35, y: f.x * side * 1.35 };
       batch.add(shelterPostMat, boxAt(0.08, 2.3, 0.08, back.x + f.x * 1.2 + n.x, LAYER.floor, back.y + f.y * 1.2 + n.y));
     }
+    props.box(0.4, 0.08, 2.0, back.x + f.x * 0.35, LAYER.floor + 0.45, back.y + f.y * 0.35, yaw, 0xa8743f);
+    props.box(0.3, 0.45, 1.8, back.x + f.x * 0.35, LAYER.floor, back.y + f.y * 0.35, yaw, 0x3b4148);
+    glow.box(0.6, 0.03, 2.2, back.x + f.x * 0.6, LAYER.floor + 2.27, back.y + f.y * 0.6, yaw, 0xf4f8ff);
   }
 
   // ---- Lanes and vehicles.
   const laneParts = buildLanes(venue, lanes, pal, batch, group);
-  const vehicles = vehicleLayout ? buildVehicles(vehicleLayout, pal, batch, group) : null;
+  const asphalt = asphaltTextures();
+  const vehicles = vehicleLayout ? buildVehicles(vehicleLayout, pal, batch, group, asphalt) : null;
+  if (!vehicleLayout) {
+    asphalt.map.dispose();
+    asphalt.normal.dispose();
+  }
+
+  // ---- Scenery.
+  const plan = planScenery(input, site);
+  buildNature(plan.nature, group);
+  const furniture = buildFurniture(plan.furniture, group, labels, glowMat);
+  const event = buildEvent(plan.event, input, group, props, glow, labels);
+
+  batch.define(propMat, { castShadow: true, receiveShadow: true, name: "props" });
+  batch.define(glowMat, { name: "glow" });
+  if (!props.empty) batch.add(propMat, props.geometry());
+  if (!glow.empty) batch.add(glowMat, glow.geometry());
+  const signs = labels.build("sign-faces");
+  if (signs) {
+    signs.mesh.castShadow = true;
+    group.add(signs.mesh);
+  }
 
   batch.build(group);
+  // Materials defined but never given geometry are not in the tree: free them (and their textures) now.
+  const inTree = new Set<THREE.Material>();
+  group.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (m) for (const x of Array.isArray(m) ? m : [m]) inTree.add(x);
+  });
+  for (const m of [...batch.materials(), glowMat]) {
+    if (inTree.has(m)) continue;
+    for (const v of Object.values(m)) if (v instanceof THREE.Texture && !textures.includes(v)) v.dispose();
+    m.dispose();
+  }
   group.updateMatrixWorld(true);
 
   let disposed = false;
+  let night = -1;
   const scene: VenueScene = {
     group,
     bounds,
     setLaneStates: (states) => laneParts.setStates(states),
+    setNight: (level) => {
+      const n = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0;
+      if (n === night) return;
+      night = n;
+      glowMat.color.setScalar(glowLevel(n));
+      buildings.setNight(n);
+      furniture.setNight(n);
+      event.setNight(n);
+      if (signs) signs.material.emissiveIntensity = 0.05 + 0.55 * n;
+    },
     setBarrierStates: (states) => vehicles?.setBarrierStates(states),
     setSelectedLane: (laneId) => laneParts.setSelected(laneId),
     pickLane: (ray) => laneParts.pick(ray),
@@ -184,6 +228,7 @@ export const buildVenueScene: BuildVenueScene = (input) => {
       disposeTree(group, textures);
     },
   };
+  scene.setNight(0);
   return scene;
 };
 

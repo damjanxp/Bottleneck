@@ -54,13 +54,13 @@ export const Mode = {
   /** Committed nowhere because every lane of its stage has failed; retried each tick. */
   NoLane: 5,
   Done: 6,
-  /** Out of the car: walking straight from the stall to the lot's walking exit (off the walking grid). */
+  /** Out of the car: walking from the stall along the lot's aisles to its walking exit (off the walking grid, D-081). */
   ExitCar: 7,
   /** Departing on foot: walking back to the source they came from. */
   ToHome: 8,
   /** Departing by car: walking to the lot's walking exit (after the pay station, if any). */
   ToLot: 9,
-  /** Departing by car: walking straight from the walking exit to the car (off the grid). */
+  /** Departing by car: walking from the walking exit back along the aisles to the car (off the grid, D-081). */
   ToCar: 10,
 } as const;
 
@@ -107,6 +107,19 @@ export const AGENT_ARRAYS = [
   "departDue",
   "tx",
   "ty",
+  "stuck",
+  "unsettled",
+  "pace",
+  "activity",
+  "actSince",
+  "actUntil",
+  "haltUntil",
+  "behDraws",
+  "poi",
+  "poiLeft",
+  "meet",
+  "meetWith",
+  "waypoint",
 ] as const;
 export type AgentArrayName = (typeof AGENT_ARRAYS)[number];
 
@@ -159,6 +172,35 @@ export class AgentStore {
   /** Target of a straight walk off the grid (ExitCar, ToCar), local metres. */
   readonly tx: Float64Array;
   readonly ty: Float64Array;
+  /**
+   * Personal space (crowd.ts): seconds the agent has been held up while trying to walk (≥ 0), or,
+   * while negative, the seconds left of a short "squeeze through" spell in which it ignores the
+   * people around it (so a blocked person can never be stuck for good).
+   */
+  readonly stuck: Float64Array;
+  /** 1 if the overlap correction moved the agent in its last pass (it may still overlap someone). */
+  readonly unsettled: Uint8Array;
+  // Realistic behaviour (behaviour.ts, D-081).
+  /** Walking temperament (activity.ts Pace), fixed at creation. */
+  readonly pace: Uint8Array;
+  /** What the person is doing now (activity.ts Activity), since actSince, until at least actUntil. */
+  readonly activity: Uint8Array;
+  readonly actSince: Float64Array;
+  readonly actUntil: Float64Array;
+  /** A walker stands still until this time (a phone stop, looking around, waiting, greeting); Infinity while waiting for someone. */
+  readonly haltUntil: Float64Array;
+  /** Draws made so far from the Activity stream (the next draw's index). */
+  readonly behDraws: Int32Array;
+  /** Point of interest the person is walking to (a look-around detour or a meeting spot), −1 if none. */
+  readonly poi: Int32Array;
+  /** Further points of interest to visit after this one. */
+  readonly poiLeft: Uint8Array;
+  /** Meet-up role: 0 none, 1 the part that arrived first and waits, 2 the part that arrives later. */
+  readonly meet: Uint8Array;
+  /** For the first part: the first late member; for the late part: the group's leader; −1 if none. */
+  readonly meetWith: Int32Array;
+  /** Index of the next waypoint of a walk through a car park (ExitCar, ToCar). */
+  readonly waypoint: Int32Array;
 
   constructor(count: number) {
     this.count = count;
@@ -191,5 +233,18 @@ export class AgentStore {
     this.departDue = new Uint8Array(count);
     this.tx = new Float64Array(count);
     this.ty = new Float64Array(count);
+    this.stuck = new Float64Array(count);
+    this.unsettled = new Uint8Array(count);
+    this.pace = new Uint8Array(count);
+    this.activity = new Uint8Array(count);
+    this.actSince = new Float64Array(count);
+    this.actUntil = new Float64Array(count);
+    this.haltUntil = new Float64Array(count);
+    this.behDraws = new Int32Array(count);
+    this.poi = new Int32Array(count).fill(-1);
+    this.poiLeft = new Uint8Array(count);
+    this.meet = new Uint8Array(count);
+    this.meetWith = new Int32Array(count).fill(-1);
+    this.waypoint = new Int32Array(count);
   }
 }

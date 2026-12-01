@@ -234,3 +234,51 @@ function rect(x0: number, y0: number, x1: number, y1: number) {
     { x: x0, y: y1 },
   ];
 }
+
+describe("personal space (D-080)", () => {
+  it("people keep about 0.5 m apart: overlaps are rare, short and shallow; the line stands 0.6 m apart", () => {
+    const run = createRun(venueMinimal, { ...scenarioMinimal, attendance: 600 });
+    const { agents: a } = run.debug;
+    let samples = 0;
+    let pairs = 0;
+    let deep = 0;
+    let maxPairs = 0;
+    let people = 0;
+    let lineGapMin = Infinity;
+    let tick = 0;
+    while (!run.done) {
+      run.step();
+      if (++tick % 4 !== 0) continue;
+      const ids: number[] = [];
+      for (let i = 0; i < run.agentCount; i++) {
+        const s = a.state[i]!;
+        if ((s === AgentState.Walking || s === AgentState.Queuing || s === AgentState.InService) && a.stuck[i]! >= 0) ids.push(i);
+      }
+      let p = 0;
+      for (let u = 0; u < ids.length; u++) {
+        for (let v = u + 1; v < ids.length; v++) {
+          const i = ids[u]!;
+          const j = ids[v]!;
+          const d2 = (a.x[i]! - a.x[j]!) ** 2 + (a.y[i]! - a.y[j]!) ** 2;
+          if (d2 < 0.45 * 0.45) p++;
+          if (d2 < 0.3 * 0.3) deep++;
+          // Two people standing still at their places in the same line.
+          const standing = (k: number) => a.ready[k] === 1 && a.state[k] === AgentState.Queuing && a.vx[k] === 0 && a.vy[k] === 0;
+          if (a.lane[i] === a.lane[j] && a.lane[i]! >= 0 && standing(i) && standing(j)) lineGapMin = Math.min(lineGapMin, Math.sqrt(d2));
+        }
+      }
+      samples++;
+      people += ids.length;
+      pairs += p;
+      maxPairs = Math.max(maxPairs, p);
+    }
+    expect(run.drained).toBe(true);
+    // Measured when written: about 6 people on site per sample, 0.014 overlapping pairs (< 0.45 m)
+    // per sample, at most 10 at once, 30 deeper than 0.3 m in 7,045 samples, line gap 0.6 m.
+    expect(people / samples).toBeGreaterThan(3);
+    expect(pairs / samples).toBeLessThan(0.1);
+    expect(maxPairs).toBeLessThan(25);
+    expect(deep).toBeLessThan(150);
+    expect(lineGapMin).toBeGreaterThan(0.59);
+  }, 120_000);
+});

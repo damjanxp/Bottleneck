@@ -27,6 +27,7 @@ export { Simulation, TICK_SECONDS, type EventHandler, type TickSystem } from "./
 export { EventKind, LaneBank, percentileNearestRank, type LaneBankOptions, type LaneBankState, type LaneCallbacks, type LaneMetrics, type ServiceOutcome, type ServiceRecord } from "./lanes.ts";
 export { SERVICE_TIME_PRESETS, distributionMoments, makeSampler, shiftedLognormalFromMean, type Sampler } from "./sampling.ts";
 export { AGENT_STATE_COUNT, AGENT_STATE_NAMES, AgentState } from "./agents.ts";
+export { Activity, BehaviourField, Pace } from "./activity.ts";
 export { PiecewiseLinearCurve, resolveArrivalPoints, resolveDeparturePoints, type CurvePoint } from "./arrivals.ts";
 export { DENSITY_CELL, weidmannFactor } from "./density.ts";
 export { CELL_SIZE } from "./geometry.ts";

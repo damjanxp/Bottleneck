@@ -44,6 +44,8 @@ export interface VenueScene {
   readonly bounds: { minX: number; minY: number; maxX: number; maxY: number };
   /** Lane status: open / not open yet / failed; queue length can tint the lane. */
   setLaneStates(states: readonly LaneLive[]): void;
+  /** How dark it is, 0 (day) to 1 (night): street lamps, lit windows and stage lights glow with it. */
+  setNight(level: number): void;
   /** Barrier arms: up while a car is in service. */
   setBarrierStates(states: readonly BarrierLaneLive[]): void;
   setSelectedLane(laneId: number | null): void;
@@ -69,6 +71,8 @@ export interface CrowdLayer {
   update(snapshot: Snapshot | null, dt: number, realDt: number): void;
   /** Car length in metres (from the vehicle layout). */
   setCarLength(metres: number): void;
+  /** The lanes of the venue, so people waiting or being served can face their lane (towards `service`). */
+  setLanes(lanes: readonly LaneLayout[]): void;
   /** Enlargement factors (≥ 1) so people and cars stay visible from a far camera, like the 2D minimum pixel size. */
   setViewScale(people: number, cars: number): void;
   dispose(): void;
@@ -106,6 +110,8 @@ export interface Lighting {
    * time): sun direction and colour, sky colour, and lamps on after dusk.
    */
   setTimeOfDay(minutes: number): void;
+  /** How dark it is now, 0 (full day) to 1 (night), for lamps and lit windows elsewhere in the scene. */
+  readonly night: number;
   dispose(): void;
 }
 export type BuildLighting = (theme: Theme3D) => Lighting;

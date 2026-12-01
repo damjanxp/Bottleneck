@@ -115,12 +115,12 @@ describe("3D map geometry", () => {
 describe("3D venue scene", () => {
   const input = { venue: concert.venue, lanes: run.lanes, vehicleLayout: run.vehicleLayout, theme: { dark: false } };
 
-  it("builds the concert venue with cars in well under 100 draw calls", () => {
+  it("builds the concert venue with cars in well under 120 draw calls", () => {
     const vs = buildVenueScene(input);
     const calls = drawCalls(vs.group);
     expect(calls).toBeGreaterThan(15);
-    expect(calls).toBeLessThan(60);
-    for (const name of ["ground", "floors", "destinations", "building-walls", "wall-walls", "turnstile-arms", "arch-beams", "pay-screens", "rope-posts", "roads", "public-roads", "stall-lines", "road-markings", "barrier-arms", "source-shelters"]) {
+    expect(calls).toBeLessThan(120);
+    for (const name of ["ground", "floors", "destinations", "building-ground-floors", "building-roofs", "wall-walls", "props", "glow", "sign-faces", "lamp-posts", "lamp-heads", "security-staff", "trees-deciduous", "bushes", "turnstile-arms", "arch-beams", "pay-screens", "rope-posts", "roads", "public-roads", "stall-lines", "road-markings", "barrier-arms", "source-shelters"]) {
       expect(byName(vs.group, name), name).toBeDefined();
     }
     vs.dispose();
@@ -138,10 +138,18 @@ describe("3D venue scene", () => {
   it("an obstacle with height 12 is drawn 12 m tall", () => {
     const venue: Venue = { ...concert.venue, obstacles: [{ id: "tall", name: "Hall", polygon: { outer: [{ x: 100, y: 10 }, { x: 120, y: 10 }, { x: 120, y: 30 }, { x: 100, y: 30 }] }, height: 12 }] };
     const vs = buildVenueScene({ ...input, venue });
-    const walls = byName(vs.group, "building-walls") as THREE.Mesh;
-    walls.geometry.computeBoundingBox();
-    const bb = walls.geometry.boundingBox as THREE.Box3;
-    expect(bb.max.y).toBeCloseTo(12);
+    // A 400 m² "Hall" is a hall: a metal or glass façade, parapet and standing-seam roof, all within 12 m.
+    const parts = vs.group.children.filter((o) => /^(building-|hall-roofs)/.test(o.name)) as THREE.Mesh[];
+    const walls = parts.find((m) => m.name.startsWith("building-walls-"));
+    expect(walls).toBeDefined();
+    expect(byName(vs.group, "hall-roofs")).toBeDefined();
+    const all = new THREE.Box3();
+    for (const m of parts) {
+      m.geometry.computeBoundingBox();
+      all.union(m.geometry.boundingBox as THREE.Box3);
+    }
+    expect(all.max.y).toBeCloseTo(12);
+    const bb = (walls as THREE.Mesh).geometry.boundingBox as THREE.Box3;
     expect(bb.min.x).toBeCloseTo(100);
     expect(bb.max.x).toBeCloseTo(120);
     expect(bb.min.z).toBeCloseTo(10);
@@ -245,8 +253,8 @@ describe("3D venue scene", () => {
       if (m.geometry) all.add(m.geometry as THREE.EventDispatcher<{ dispose: object }>);
       for (const mat of m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : []) {
         all.add(mat as THREE.EventDispatcher<{ dispose: object }>);
-        const map = (mat as THREE.MeshStandardMaterial).map;
-        if (map) all.add(map as THREE.EventDispatcher<{ dispose: object }>);
+        const sm = mat as THREE.MeshStandardMaterial;
+        for (const t of [sm.map, sm.normalMap, sm.emissiveMap]) if (t) all.add(t as THREE.EventDispatcher<{ dispose: object }>);
       }
     });
     for (const x of all) x.addEventListener("dispose", () => freed.add(x));
@@ -264,7 +272,7 @@ describe("3D venue scene", () => {
       if (!sc) continue;
       const r = createRun(ex.venue, sc);
       const vs = buildVenueScene({ venue: ex.venue, lanes: r.lanes, vehicleLayout: r.vehicleLayout, theme: { dark: false } });
-      expect(drawCalls(vs.group), ex.id).toBeLessThan(60);
+      expect(drawCalls(vs.group), ex.id).toBeLessThan(120);
       vs.dispose();
       const bare = buildVenueScene({ venue: ex.venue, lanes: [], vehicleLayout: null, theme: { dark: true } });
       expect(bare.pickLane(new THREE.Ray(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0)))).toBeNull();
