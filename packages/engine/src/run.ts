@@ -35,6 +35,12 @@
  * shares its leader's arrival time and source, walks at its slowest member's speed, and the first
  * member to decide at a stage picks the lane for the others (if it is still open and reachable).
  *
+ * Realistic behaviour (D-081, behaviour.ts): pace per group, meandering, looking around at points
+ * of interest, phones, groups that keep together and meet up, lane choice from what a person can
+ * see, buses and trams unloading through doors, and walking along the aisles of a car park. A
+ * per-tick pass before movement (behaviourTick) handles meet-ups, activity segments and group
+ * cohesion; movement reads the result (planned stops, speed factors, sideways offsets).
+ *
  * Checkpoints (review C1): saveCheckpoint() copies every piece of dynamic state into typed arrays;
  * restoreRun() rebuilds the static parts from the venue and scenario and continues bit-identically.
  *
@@ -47,7 +53,7 @@
  * round(carShare × attendance) people come by car: consecutive ids, one car per run of 1-4 people
  * (occupancy distribution). They are Pending while in the car (review A4); the VehicleWorld drives,
  * queues and parks the car, and carExitDelay seconds after it parks its occupants get out at the
- * stall, walk straight to the lot's walking exit (off the walking grid) and from there on are
+ * stall, walk along the lot's aisles to its walking exit (off the walking grid, D-081) and from there on are
  * pedestrians like any other (gates, or straight to a destination if the venue has no gates).
  * People and cars are counted separately: countsByState() for people, carCountsByState() for cars,
  * each summing to its own total at every tick. Barrier lanes live in the same LaneBank (ids after
@@ -57,7 +63,7 @@
  * occupants) draws a departure time. Whoever is inside by then leaves; whoever is not leaves as soon
  * as they get in. People on foot walk back to the source they came from and are Departed there
  * (they cross the gate lines without being scanned: the lanes are just points on the walking grid).
- * Car users walk to their lot's walking exit and straight on to their car; the driver first queues at
+ * Car users walk to their lot's walking exit and along the aisles to their car; the driver first queues at
  * the lot's pay station if it has one and the lot's payment mode is payStation. Once everyone is
  * aboard (state Driving) the car leaves after carBoardDelay, drives to an exit barrier and off the
  * network; its occupants are then Departed.
@@ -82,7 +88,9 @@ import type {
   Venue,
   WaitStats,
 } from "@bottleneck/schema";
+import { Activity as ActivityEnum, Pace as PaceEnum } from "./activity.ts";
 import { AGENT_ARRAYS, AGENT_STATE_COUNT, AgentState as AgentStateEnum, AgentStore, Mode as ModeEnum, Stage as StageEnum } from "./agents.ts";
+import { MIN_ACTIVITY_HOLD, choosePointsOfInterest, doorPositions, lineOfSight, meanderKnot, smooth, type BehaviourSettings } from "./behaviour.ts";
 import { PiecewiseLinearCurve, resolveArrivalPoints, resolveDeparturePoints } from "./arrivals.ts";
 import { DensityGrid } from "./density.ts";
 import { exp } from "./detmath.ts";
@@ -112,10 +120,12 @@ function inCorridor(rx: number, ry: number, ux: number, uy: number): boolean {
 /**
  * writeSnapshot() fills a Float32Array as a structure of arrays, one block of `agentCount` values
  * per field, in this order: x, y (venue metres), vx, vy (m/s, for renderer extrapolation, review
- * C3), state (an AgentState value). Value of field f for agent i: buffer[f·agentCount + i].
+ * C3), state (an AgentState value), activity (an Activity value, activity.ts; None unless Walking,
+ * Queuing or InService; every value is kept at least MIN_ACTIVITY_HOLD = 2 s), pace (a Pace value,
+ * fixed per person). Value of field f for agent i: buffer[f·agentCount + i].
  */
-export const SnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, State: 4 } as const;
-export const SNAPSHOT_FIELDS = 5;
+export const SnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, State: 4, Activity: 5, Pace: 6 } as const;
+export const SNAPSHOT_FIELDS = 7;
 
 export function snapshotLength(agentCount: number): number {
   return SNAPSHOT_FIELDS * agentCount;
@@ -171,6 +181,58 @@ export const RUN_DEFAULTS = {
   utilisationWindowBins: 5,
   /** "The crunch is over" once the element's windowed utilisation falls below this (E1). */
   reliefUtilisation: 0.85,
+  /**
+   * Realistic behaviour (D-081): every value is an assumption, explained in behaviour.ts. Arrays
+   * by Pace are [normal, hurried, relaxed]; [a, b] pairs are uniform ranges in seconds.
+   */
+  behaviour: {
+    // 1. Pace.
+    hurriedShare: 0.2,
+    relaxedShare: 0.25,
+    lateWindow: 900,
+    lateHurriedShare: 0.6,
+    hurriedSpeedFactor: 1.2,
+    relaxedSpeedFactor: 0.85,
+    maxSpeed: 2.5,
+    hurriedJockeyThreshold: 2,
+    // 2. Not the optimal line.
+    meanderAmplitude: [0.35, 0.1, 0.6],
+    meanderPeriod: 6,
+    detourShare: [0.08, 0, 0.35],
+    secondPoiShare: 0.3,
+    poiCount: 5,
+    poiClearance: 2.5,
+    poiSpacing: 20,
+    poiLaneMargin: 15,
+    poiSourceMargin: 25,
+    poiSpread: 5,
+    poiMaxDensity: 1,
+    poiOffPath: 10,
+    maxDetour: 80,
+    lookTime: [5, 20],
+    // 3. Phones and looking around.
+    phoneShare: [0.25, 0.08, 0.3],
+    lookStopShare: [0.06, 0, 0.25],
+    phoneSpeedFactor: 0.75,
+    phoneStopShare: 0.33,
+    phoneInLineShare: 0.6,
+    // 4. Groups and meet-ups.
+    groupCommitRadius: 6,
+    meetUpShare: 0.15,
+    meetDelay: [120, 480],
+    meetMargin: 10,
+    meetGiveUp: 540,
+    greetTime: [2, 4],
+    // 5. Lane choice from what a person can see.
+    sightDistance: 80,
+    perceptionNoise: 0.3,
+    unknownLanePenalty: 10,
+    // 6. Bursts unload through doors.
+    burstDoors: 6,
+    burstDoorSpacing: 4,
+    doorRate: 1.5,
+    burstUnload: [30, 120],
+  } satisfies BehaviourSettings as BehaviourSettings,
 } as const;
 
 /** Screening service times per bag policy (review E4; assumed values, see SERVICE_TIME_PRESETS). */
@@ -184,7 +246,7 @@ export type { ResolvedParameters };
 
 export interface RunOptions {
   /** Replaces RUN_DEFAULTS for this run (tests, experiments); the scenario's own parameters still win. */
-  defaults?: Partial<{ decisionDistance: number; logitScale: number; slotSpacing: number; jockeyThreshold: number; watchdogMinutes: number; groupSizes: number[] }>;
+  defaults?: Partial<{ decisionDistance: number; logitScale: number; slotSpacing: number; jockeyThreshold: number; watchdogMinutes: number; groupSizes: number[]; behaviour: Partial<BehaviourSettings> }>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,6 +356,8 @@ export interface RunDebug {
 const AgentState = { ...AgentStateEnum };
 const Mode = { ...ModeEnum };
 const Stage = { ...StageEnum };
+const Activity = { ...ActivityEnum };
+const Pace = { ...PaceEnum };
 const EventKind = { ...EventKindEnum };
 const RandomStream = { ...RandomStreamEnum };
 const TICK_SECONDS = TICK;
@@ -344,6 +408,35 @@ const AVOID_RADIUS_2 = AVOID_RADIUS * AVOID_RADIUS;
 const AVOID_SIDE = 0.8;
 const AVOID_BRAKE = 0.8;
 const AVOID_PUSH = 0.5;
+/** Steering weights of someone in a hurry (behaviour.ts item 1): less braking, more stepping aside. */
+const HURRIED_BRAKE = 0.5;
+const HURRIED_SIDE = 1.0;
+// Realistic behaviour (behaviour.ts, D-081).
+/** Largest sideways shift (m) of a walker's target from meander and group pull together. */
+const MAX_LATERAL = 0.8;
+/** A point of interest (or meeting spot) is reached within this walking distance (m). */
+const POI_REACHED = 2;
+/** Marks in poiLeft that the person has already looked around at the current point of interest. */
+const POI_LOOKED = 128;
+/** Group cohesion: lags (m, along the shared field) beyond this are not walking together. */
+const COHESION_RANGE = 30;
+/** A follower this far behind its leader speeds up, this far ahead slows; a leader slows for a follower this far behind. */
+const COHESION_BEHIND = 2.5;
+const COHESION_AHEAD = 1.5;
+const COHESION_WAIT = 3;
+/** Factors: a follower catching up, a follower ahead, a leader with followers behind. */
+const CATCH_UP = 1.2;
+const HOLD_BACK = 0.6;
+const LEADER_SLOW = 0.75;
+/** Nobody stops (phone, looking around) in their first seconds on the site: not where others arrive. */
+const SETTLE_TIME = 15;
+/** A follower within this distance (m, squared) of its stopped leader stops with it. */
+const GROUP_NEAR_2 = 3 * 3;
+/** Pull of a follower towards its leader: fraction of the offset, beyond GROUP_PULL_FROM metres. */
+const GROUP_PULL = 0.4;
+const GROUP_PULL_FROM = 1.2;
+/** Two parts of a meet-up have met within this distance (m, squared). */
+const MEET_RADIUS_2 = 4 * 4;
 /** Overlap-correction passes per tick (Gauss-Seidel, id order). */
 const CORRECTION_PASSES = 3;
 /** At most this many neighbours are looked at per person and pass (bounds the cost of a crush). */
@@ -475,6 +568,35 @@ class PedestrianRun implements Run {
   /** Output of steer(). */
   private steerX = 0;
   private steerY = 0;
+  // Realistic behaviour (behaviour.ts, D-081). Static parts are rebuilt by the constructor; the
+  // dynamic state is in the AgentStore (checkpointed); the rest is per-tick scratch or a cache of
+  // pure functions (meander knots), so nothing here goes into checkpoints.
+  private readonly beh: BehaviourSettings;
+  /** Number of members of each group, by leader id (0 for everyone else). */
+  private readonly groupSize: Uint8Array;
+  /** Per leader of a split (meet-up) group: its first late member; −1 if the group is not split. */
+  private readonly lateFirst: Int32Array;
+  /** Points of interest before the entry lanes: centres (local) and their flow fields. */
+  private readonly poiX: Float64Array;
+  private readonly poiY: Float64Array;
+  private readonly poiFields: FlowField[];
+  /** Burst door each person gets off through (−1: not from a burst), and each source's door positions (null: no burst there). */
+  private readonly burstDoor: Int8Array;
+  private readonly doors: (Float64Array | null)[];
+  private readonly doorSlots: number;
+  /** Meander knots cache: period index and the knots at its start and end. */
+  private readonly meanderK: Float64Array;
+  private readonly meanderA: Float64Array;
+  private readonly meanderB: Float64Array;
+  /** Per tick: a follower's lag behind its leader along their shared field (NaN: not walking together), a leader's largest follower lag. */
+  private readonly lag: Float64Array;
+  private readonly behind: Float64Array;
+  /** Sideways offset (m) and pull towards the leader for the next follow() of a walker; reset by it. */
+  private lateral = 0;
+  private pullX = 0;
+  private pullY = 0;
+  /** Scratch for decide(): perceived committed count per lane of the set, −1 if not visible. */
+  private readonly perceived: number[] = [];
 
   constructor(venue: Venue, scenario: Scenario, options: RunOptions = {}) {
     // Precedence: the scenario's parameters, then options.defaults, then RUN_DEFAULTS.
@@ -490,6 +612,8 @@ class PedestrianRun implements Run {
     this.logitScale = d.logitScale;
     this.jockeyThreshold = d.jockeyThreshold;
     this.watchdog = d.watchdogMinutes * 60;
+    this.beh = { ...RUN_DEFAULTS.behaviour, ...(options.defaults?.behaviour ?? {}) };
+    const beh = this.beh;
     this.sampleTicks = Math.round(RUN_DEFAULTS.queueSampleInterval / TICK_SECONDS);
     this.seed = toSeed(scenario.seed);
 
@@ -572,15 +696,63 @@ class PedestrianRun implements Run {
       agents.offsetX[i] = (2 * uniform(this.seed, RandomStream.PathOffset, i, 0) - 1) * PATH_OFFSET;
       agents.offsetY[i] = (2 * uniform(this.seed, RandomStream.PathOffset, i, 1) - 1) * PATH_OFFSET;
     }
+    // Realistic behaviour (behaviour.ts): bursts get off over an unloading window through doors.
+    this.burstDoor = new Int8Array(n).fill(-1);
+    const doorCount = Math.max(1, Math.min(100, Math.floor(beh.burstDoors)));
+    this.doorSlots = doorCount + 1;
     let next = attendance;
     for (const b of bursts) {
       if (b.kind !== "busBurst") continue;
       const src = sourceIndex[b.sourceId] ?? -1;
       const count = Math.max(0, Math.floor(b.count));
       formGroups(agents.group, next, next + count, groupSizes, this.seed);
+      const unload = Math.min(beh.burstUnload[1], Math.max(beh.burstUnload[0], count / (doorCount * beh.doorRate)));
       for (let k = 0; k < count; k++, next++) {
-        agents.arrivalTime[next] = b.at;
+        const leader = agents.group[next] as number;
+        if (leader === next) {
+          // Groups get off one after another, evenly over the window (jittered within their share).
+          agents.arrivalTime[next] = b.at + (unload * (k + uniform(this.seed, RandomStream.BurstUnload, next, 0))) / count;
+          this.burstDoor[next] = Math.min(doorCount - 1, Math.floor(uniform(this.seed, RandomStream.BurstUnload, next, 1) * doorCount));
+        } else {
+          agents.arrivalTime[next] = agents.arrivalTime[leader] as number;
+          this.burstDoor[next] = this.burstDoor[leader] as number;
+        }
         agents.source[next] = src;
+      }
+    }
+    // Group sizes, and meet-ups: some walking groups arrive split (behaviour.ts item 4).
+    this.groupSize = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const leader = agents.group[i] as number;
+      this.groupSize[leader] = (this.groupSize[leader] as number) + 1;
+    }
+    this.lateFirst = new Int32Array(n).fill(-1);
+    for (let i = carPeople; i < attendance; i++) {
+      const size = this.groupSize[i] as number;
+      if (agents.group[i] !== i || size < 2 || beh.meetUpShare <= 0) continue;
+      if (uniform(this.seed, RandomStream.MeetUp, i, 0) >= beh.meetUpShare) continue;
+      const late = i + Math.max(1, Math.floor(size / 2));
+      const delay = beh.meetDelay[0] + (beh.meetDelay[1] - beh.meetDelay[0]) * uniform(this.seed, RandomStream.MeetUp, i, 1);
+      this.lateFirst[i] = late;
+      for (let j = late; j < i + size; j++) agents.arrivalTime[j] = (agents.arrivalTime[i] as number) + delay;
+    }
+    // Pace, one per group (behaviour.ts item 1): hurried more likely for latecomers. It scales the free-speed draw.
+    {
+      const start = scenario.timeline.eventStart;
+      for (let i = 0; i < n; i++) {
+        const leader = agents.group[i] as number;
+        if (leader === i) {
+          const car = agents.car[i] as number;
+          const t = car >= 0 ? (carArrival[car] as number) : (agents.arrivalTime[i] as number);
+          const late = start === null || beh.lateWindow <= 0 ? 0 : Math.min(1, Math.max(0, (t - (start - beh.lateWindow)) / beh.lateWindow));
+          const pHurried = beh.hurriedShare + (beh.lateHurriedShare - beh.hurriedShare) * late;
+          const pRelaxed = beh.relaxedShare * (1 - late);
+          const u = uniform(this.seed, RandomStream.Pace, i, 0);
+          agents.pace[i] = u < pHurried ? Pace.Hurried : u < pHurried + pRelaxed ? Pace.Relaxed : Pace.Normal;
+        } else agents.pace[i] = agents.pace[leader] as number;
+        const p = agents.pace[i] as number;
+        const f = p === Pace.Hurried ? beh.hurriedSpeedFactor : p === Pace.Relaxed ? beh.relaxedSpeedFactor : 1;
+        if (f !== 1) agents.freeSpeed[i] = Math.min(beh.maxSpeed, (agents.freeSpeed[i] as number) * f);
       }
     }
     // A group walks at the pace of its slowest member.
@@ -597,8 +769,13 @@ class PedestrianRun implements Run {
     this.startY = new Float64Array(n);
     this.want = new Float64Array(n);
     this.dirty = new Uint8Array(n);
-    this.spawnRing = new Int32Array(venue.sources.length);
+    this.spawnRing = new Int32Array(venue.sources.length * this.doorSlots);
     this.movedNow = new Uint8Array(n);
+    this.meanderK = new Float64Array(n).fill(NaN);
+    this.meanderA = new Float64Array(n);
+    this.meanderB = new Float64Array(n);
+    this.lag = new Float64Array(n).fill(NaN);
+    this.behind = new Float64Array(n);
     this.groupLane = new Int32Array(2 * n).fill(-1);
     this.groupLaneSet = new Int32Array(2 * n).fill(-1);
     for (let i = 0; i < n; i++) if ((agents.arrivalTime[i] as number) < earliest) earliest = agents.arrivalTime[i] as number;
@@ -733,6 +910,22 @@ class PedestrianRun implements Run {
     });
     this.homeFields = venue.sources.map((_, si) => (this.departuresOn ? buildFlowField(model.grid, [model.grid.cellAt(model.sourceX[si] as number, model.sourceY[si] as number)]) : null));
     this.lotFields = lots.map((_, li) => (this.departuresOn && world !== null ? buildFlowField(model.grid, [model.grid.cellAt(this.lotWalkX[li] as number, this.lotWalkY[li] as number)]) : null));
+    // Points of interest before the entry lanes and the doors of burst stops (behaviour.ts items 2, 6).
+    const grid = model.grid;
+    const entryField = model.hasEntryLanes ? (model.stageSets[0] as { field: FlowField }).field : null;
+    let poiCells: number[] = [];
+    if (entryField !== null && (beh.detourShare.some((v) => v > 0) || beh.meetUpShare > 0)) {
+      const sourceCells = venue.sources.map((_, si) => grid.cellAt(model.sourceX[si] as number, model.sourceY[si] as number));
+      poiCells = choosePointsOfInterest(grid, entryField, sourceCells, this.decisionDistance, beh);
+    }
+    this.poiX = Float64Array.from(poiCells, (c) => grid.centreX(c));
+    this.poiY = Float64Array.from(poiCells, (c) => grid.centreY(c));
+    this.poiFields = poiCells.map((c) => buildFlowField(grid, [c]));
+    const burstAt = new Uint8Array(venue.sources.length);
+    for (const b of bursts) if (b.kind === "busBurst" && sourceIndex[b.sourceId] !== undefined) burstAt[sourceIndex[b.sourceId] as number] = 1;
+    this.doors = venue.sources.map((_, si) =>
+      burstAt[si] === 1 ? doorPositions(grid, entryField ?? model.destinationField, model.sourceX[si] as number, model.sourceY[si] as number, doorCount, beh.burstDoorSpacing) : null,
+    );
     this.laneFailed = new Uint8Array(model.lanes.length);
     this.queueSeries = model.lanes.map(() => []);
     this.throughput = model.lanes.map(() => []);
@@ -914,7 +1107,10 @@ class PedestrianRun implements Run {
       out[n + i] = (a.y[i] as number) + oy;
       out[2 * n + i] = a.vx[i] as number;
       out[3 * n + i] = a.vy[i] as number;
-      out[4 * n + i] = a.state[i] as number;
+      const st = a.state[i] as number;
+      out[4 * n + i] = st;
+      out[5 * n + i] = st === AgentState.Walking || st === AgentState.Queuing || st === AgentState.InService ? (a.activity[i] as number) : Activity.None;
+      out[6 * n + i] = a.pace[i] as number;
     }
   }
 
@@ -1007,6 +1203,12 @@ class PedestrianRun implements Run {
 
   private commit(i: number, lane: number): void {
     const a = this.agents;
+    // Committed: no more detours, stops or waiting for anyone (behaviour.ts).
+    a.haltUntil[i] = 0;
+    a.poi[i] = -1;
+    a.poiLeft[i] = 0;
+    if (a.activity[i] === Activity.WaitingForSomeone || a.activity[i] === Activity.LookingAround) this.setActivity(i, Activity.None, this.sim.now + MIN_ACTIVITY_HOLD);
+    if ((a.actUntil[i] as number) === Infinity) a.actUntil[i] = (a.actSince[i] as number) + MIN_ACTIVITY_HOLD;
     a.lane[i] = lane;
     a.mode[i] = Mode.ToLine;
     a.ready[i] = 0;
@@ -1056,6 +1258,7 @@ class PedestrianRun implements Run {
     if ((this.model.elements[geom.element] as LaneElement).kind === "gate" && Number.isNaN(a.gateStart[agent] as number)) a.gateStart[agent] = time;
     a.mode[agent] = Mode.Service;
     a.queuePos[agent] = -1;
+    this.setActivity(agent, Activity.None, time + MIN_ACTIVITY_HOLD);
     this.setState(agent, AgentState.InService);
   }
 
@@ -1122,8 +1325,13 @@ class PedestrianRun implements Run {
         this.turnAway(i);
         continue;
       }
-      let x = m.sourceX[src] as number;
-      let y = m.sourceY[src] as number;
+      // Off a bus or tram: at its door (behaviour.ts item 6); otherwise at the source.
+      const door = this.burstDoor[i] as number;
+      const doors = door >= 0 ? (this.doors[src] ?? null) : null;
+      const cx = doors !== null ? (doors[2 * door] as number) : (m.sourceX[src] as number);
+      const cy = doors !== null ? (doors[2 * door + 1] as number) : (m.sourceY[src] as number);
+      let x = cx;
+      let y = cy;
       const jx = x + (2 * uniform(this.seed, RandomStream.SpawnOffset, i, 0) - 1) * SPAWN_RADIUS;
       const jy = y + (2 * uniform(this.seed, RandomStream.SpawnOffset, i, 1) - 1) * SPAWN_RADIUS;
       if (m.grid.isWalkableAt(jx, jy)) {
@@ -1131,8 +1339,8 @@ class PedestrianRun implements Run {
         y = jy;
       }
       // Nobody appears inside someone else (D-080): a crowd arriving at once (a full tram)
-      // spreads out around its source.
-      this.placeArrival(src, x, y);
+      // spreads out around its source (or door).
+      this.placeArrival(src * this.doorSlots + (doors !== null ? door + 1 : 0), cx, cy, x, y);
       x = this.spotX;
       y = this.spotY;
       a.x[i] = x;
@@ -1156,6 +1364,7 @@ class PedestrianRun implements Run {
         }
       }
       this.setState(i, AgentState.Walking);
+      this.startWalking(i);
       added.push(i);
     }
     // People getting out of their parked cars.
@@ -1175,12 +1384,12 @@ class PedestrianRun implements Run {
   }
 
   /**
-   * Where an arrival at source `src` appears (spotX, spotY): its own spot (x, y) if nobody stands
-   * within PERSONAL_SPACE of it, otherwise the next free point of a square spiral around the source
-   * with SPAWN_SPACING between points (walkable and connected to where it is going; each source
-   * continues its spiral within a tick). Falls back to (x, y).
+   * Where an arrival appears (spotX, spotY): its own spot (x, y) if nobody stands within
+   * PERSONAL_SPACE of it, otherwise the next free point of a square spiral around (sx, sy), its
+   * source or bus door, with SPAWN_SPACING between points (walkable and connected to where it is
+   * going; each spiral `ring` (source and door) continues within a tick). Falls back to (x, y).
    */
-  private placeArrival(src: number, x: number, y: number): void {
+  private placeArrival(ring: number, sx: number, sy: number, x: number, y: number): void {
     const m = this.model;
     this.spotX = x;
     this.spotY = y;
@@ -1195,14 +1404,12 @@ class PedestrianRun implements Run {
       return;
     }
     const field = m.hasEntryLanes ? (m.stageSets[0] as { field: FlowField }).field : m.destinationField;
-    const sx = m.sourceX[src] as number;
-    const sy = m.sourceY[src] as number;
     const offsets = spiralOffsets();
-    for (let k = this.spawnRing[src] as number; k < offsets.length; k += 2) {
+    for (let k = this.spawnRing[ring] as number; k < offsets.length; k += 2) {
       const cx = sx + (offsets[k] as number) * SPAWN_SPACING;
       const cy = sy + (offsets[k + 1] as number) * SPAWN_SPACING;
       if (!m.grid.isWalkableAt(cx, cy) || field.distanceAt(m.grid.cellAt(cx, cy)) === Infinity || !this.spotFree(cx, cy)) continue;
-      this.spawnRing[src] = k + 2;
+      this.spawnRing[ring] = k + 2;
       this.spotX = cx;
       this.spotY = cy;
       this.addSpawned(cx, cy);
@@ -1273,13 +1480,13 @@ class PedestrianRun implements Run {
       a.mode[i] = Mode.ToDestination;
       if (m.destinationField.distanceAt(cell) === Infinity) this.turnAway(i);
     }
+    if (a.state[i] === AgentState.Walking) this.startWalking(i);
   }
 
   /** Hook: a car parked carExitDelay seconds ago; its occupants get out at the stall. */
   private releaseCar(car: number): void {
     const a = this.agents;
     const world = this.world as VehicleWorld;
-    const lot = world.lotOfCar(car);
     const stall = world.stallPosition(car);
     const first = this.carFirst[car] as number;
     const now = this.sim.now;
@@ -1289,9 +1496,13 @@ class PedestrianRun implements Run {
       a.y[i] = stall.y;
       a.vx[i] = 0;
       a.vy[i] = 0;
-      a.tx[i] = this.lotWalkX[lot] as number;
-      a.ty[i] = this.lotWalkY[lot] as number;
+      // Along the aisles to the walking exit (behaviour.ts item 7).
       a.mode[i] = Mode.ExitCar;
+      a.waypoint[i] = 1;
+      this.waypointTarget(i);
+      a.activity[i] = Activity.None;
+      a.actSince[i] = now;
+      a.actUntil[i] = now + MIN_ACTIVITY_HOLD;
       a.stage[i] = Stage.Entry;
       a.arrivalTime[i] = now;
       this.released.push(i);
@@ -1379,12 +1590,43 @@ class PedestrianRun implements Run {
     else this.toCar(i);
   }
 
+  /** Walk to the car: from the walking exit back along the aisles to the stall (behaviour.ts item 7). */
   private toCar(i: number): void {
     const a = this.agents;
-    const stall = (this.world as VehicleWorld).stallPosition(a.car[i] as number);
-    a.tx[i] = stall.x;
-    a.ty[i] = stall.y;
     a.mode[i] = Mode.ToCar;
+    a.waypoint[i] = this.carPath(i).length / 2 - 1;
+    this.waypointTarget(i);
+  }
+
+  /** The walking path between person i's car's stall and its lot's walking exit (VehicleWorld.walkPath). */
+  private carPath(i: number): Float64Array {
+    const w = this.world as VehicleWorld;
+    const car = this.agents.car[i] as number;
+    return w.walkPath(w.lotOfCar(car), w.stallOf(car));
+  }
+
+  /**
+   * Sets (tx, ty) to person i's current car-park waypoint: point `waypoint` of the path (getting out
+   * of the car, after the last point the walking exit on the walking grid; going back, down to the
+   * stall at 0). Returns false once the walk is over (no waypoint left).
+   */
+  private waypointTarget(i: number): boolean {
+    const a = this.agents;
+    const path = this.carPath(i);
+    const count = path.length / 2;
+    const k = a.waypoint[i] as number;
+    if (a.mode[i] === Mode.ExitCar) {
+      if (k > count) return false;
+      if (k === count) {
+        const lot = (this.world as VehicleWorld).lotOfCar(a.car[i] as number);
+        a.tx[i] = this.lotWalkX[lot] as number;
+        a.ty[i] = this.lotWalkY[lot] as number;
+        return true;
+      }
+    } else if (k < 0) return false;
+    a.tx[i] = path[2 * k] as number;
+    a.ty[i] = path[2 * k + 1] as number;
+    return true;
   }
 
   /** The vehicle tick, after pedestrian movement. */
@@ -1422,7 +1664,11 @@ class PedestrianRun implements Run {
         // for STUCK_AFTER) not far from the lanes, has reached the back of the queue: they decide
         // where they are (D-080).
         const stuck = a.stuck[i] as number;
-        if (dist <= this.decisionDistance || (stuck < 0 && dist <= SQUEEZE_DECIDES * this.decisionDistance) || (this.queuedBehind(i, set.field, true) & QUEUE_AHEAD) !== 0) this.decide(i);
+        if (dist <= this.decisionDistance) this.decide(i);
+        // On a detour, waiting for someone or standing still (behaviour.ts) they are not walking up
+        // to the back of a queue.
+        else if ((a.poi[i] as number) >= 0 || a.meet[i] === 1 || (a.haltUntil[i] as number) > this.sim.now) continue;
+        else if ((stuck < 0 && dist <= SQUEEZE_DECIDES * this.decisionDistance) || (this.queuedBehind(i, set.field, true) & QUEUE_AHEAD) !== 0) this.decide(i);
       } else if (mode === Mode.NoLane) {
         const lane = this.bestOpenLane(i, -1);
         if (lane >= 0) this.commit(i, lane);
@@ -1460,7 +1706,39 @@ class PedestrianRun implements Run {
     let nearest = -1;
     let nearestDist = Infinity;
     let minCost = Infinity;
-    for (const l of set.laneIds) {
+    // What the person can see (behaviour.ts item 5): the queues of lanes within sight, misjudged by
+    // up to ± perceptionNoise; the others are guessed at the average over all open lanes of the
+    // stage (how busy the venue is overall), plus a penalty for not knowing.
+    const beh = this.beh;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    const seen = this.perceived;
+    seen.length = 0;
+    let seenCount = 0;
+    let allSum = 0;
+    let allCount = 0;
+    const sight2 = beh.sightDistance * beh.sightDistance;
+    for (let j = 0; j < set.laneIds.length; j++) {
+      const l = set.laneIds[j] as number;
+      seen.push(-1);
+      if (this.laneFailed[l] === 1) continue;
+      const geom = m.lanes[l] as LaneGeometry;
+      allSum += this.bank.committed(l);
+      allCount++;
+      const tx = geom.slotX[geom.capacity - 1] as number;
+      const ty = geom.slotY[geom.capacity - 1] as number;
+      const dx = tx - x;
+      const dy = ty - y;
+      if (dx * dx + dy * dy > sight2 || !lineOfSight(m.grid, x, y, tx, ty)) continue;
+      const noise = beh.perceptionNoise * (2 * uniform(this.seed, RandomStream.LanePerception, i, k * 4096 + j) - 1);
+      const count = this.bank.committed(l) * (1 + noise);
+      seen[j] = count;
+      seenCount++;
+    }
+    const guess = seenCount > 0 && allCount > 0 ? allSum / allCount : 0;
+    const penalty = seenCount > 0 ? beh.unknownLanePenalty : 0;
+    for (let j = 0; j < set.laneIds.length; j++) {
+      const l = set.laneIds[j] as number;
       if (this.laneFailed[l] === 1) continue;
       const geom = m.lanes[l] as LaneGeometry;
       const dist = geom.field.distanceAt(cell);
@@ -1469,7 +1747,8 @@ class PedestrianRun implements Run {
         nearestDist = dist;
         nearest = l;
       }
-      const cost = dist / v0 + this.bank.committed(l) * (m.elements[geom.element] as LaneElement).meanService;
+      const count = seen[j] as number;
+      const cost = dist / v0 + (count >= 0 ? count : guess) * (m.elements[geom.element] as LaneElement).meanService + (count >= 0 ? 0 : penalty);
       if (cost < minCost) minCost = cost;
       lanes.push(l);
       costs.push(cost);
@@ -1490,6 +1769,30 @@ class PedestrianRun implements Run {
     this.groupLane[slot] = choice;
     this.groupLaneSet[slot] = a.stageSet[i] as number;
     this.commit(i, choice);
+    this.commitGroup(i, choice);
+  }
+
+  /**
+   * The group stands together (behaviour.ts item 4): once member i has committed to `lane`, every
+   * other member walking the same leg within groupCommitRadius commits to it now, so the group is
+   * consecutive in the lane's FIFO and stands in neighbouring slots. A meet-up's first part that
+   * goes ahead gives up waiting.
+   */
+  private commitGroup(i: number, lane: number): void {
+    const a = this.agents;
+    const leader = a.group[i] as number;
+    const size = this.groupSize[leader] as number;
+    if (a.meet[leader] === 1) this.endMeeting(leader, false);
+    if (size < 2) return;
+    const r2 = this.beh.groupCommitRadius * this.beh.groupCommitRadius;
+    const field = (this.model.lanes[lane] as LaneGeometry).field;
+    for (let j = leader; j < leader + size; j++) {
+      if (j === i || a.state[j] !== AgentState.Walking || a.mode[j] !== Mode.Approach || a.stageSet[j] !== a.stageSet[i] || a.meet[j] === 2) continue;
+      const dx = (a.x[j] as number) - (a.x[i] as number);
+      const dy = (a.y[j] as number) - (a.y[i] as number);
+      if (dx * dx + dy * dy > r2 || field.distanceAt(this.model.grid.cellAt(a.x[j] as number, a.y[j] as number)) === Infinity) continue;
+      this.commit(j, lane);
+    }
   }
 
   /**
@@ -1545,12 +1848,21 @@ class PedestrianRun implements Run {
     if (geom.manual) return;
     const pos = a.queuePos[i] as number;
     if (pos < 0) return;
+    // A group changes lanes together (behaviour.ts item 4): only its member furthest ahead in this
+    // lane decides, and the others in the lane follow it.
+    const leader = a.group[i] as number;
+    const size = this.groupSize[leader] as number;
+    for (let j = leader; j < leader + size; j++) {
+      if (j !== i && a.lane[j] === lane && a.state[j] === AgentState.Queuing && (a.queuePos[j] as number) >= 0 && (a.queuePos[j] as number) < pos) return;
+    }
     // Only someone standing at the line can see the other lanes.
     if (a.mode[i] === Mode.ToLine && pos < geom.capacity) return;
     const ahead = pos + (this.bank.inService(lane) >= 0 ? 1 : 0);
     const el = m.elements[geom.element] as LaneElement;
     let best = -1;
-    let bestCount = ahead - this.jockeyThreshold + 1;
+    // Someone in a hurry changes lanes more readily.
+    const threshold = a.pace[i] === Pace.Hurried ? Math.min(this.jockeyThreshold, this.beh.hurriedJockeyThreshold) : this.jockeyThreshold;
+    let bestCount = ahead - threshold + 1;
     let bestGap = Infinity;
     for (const l of el.laneIds) {
       if (l === lane || this.laneFailed[l] === 1) continue;
@@ -1566,6 +1878,12 @@ class PedestrianRun implements Run {
     if (!this.bank.withdraw(lane, i)) return;
     a.jockeyed[i] = 1;
     this.commit(i, best);
+    for (let j = leader; j < leader + size; j++) {
+      if (j === i || a.lane[j] !== lane || a.state[j] !== AgentState.Queuing || (a.queuePos[j] as number) < 0) continue;
+      if (!this.bank.withdraw(lane, j)) continue;
+      a.jockeyed[j] = 1;
+      this.commit(j, best);
+    }
   }
 
   /** 3. Movement. */
@@ -1575,6 +1893,7 @@ class PedestrianRun implements Run {
     const grid = m.grid;
     const dens = this.densityGrid;
     let walkedSomewhere = false;
+    this.behaviourTick();
     this.beginPersonalSpace();
     for (let k = 0; k < this.activeCount; k++) {
       const i = this.active[k] as number;
@@ -1585,9 +1904,16 @@ class PedestrianRun implements Run {
       const v0 = a.freeSpeed[i] as number;
       const mode = a.mode[i] as number;
       if (mode === Mode.Approach || mode === Mode.ToDestination) {
-        const field = mode === Mode.Approach ? (m.stageSets[a.stageSet[i] as number] as { field: FlowField }).field : m.destinationField;
+        // A planned stop (phone, looking around, waiting, greeting, a group waiting): standing is progress.
+        if (this.halted(i)) {
+          walkedSomewhere = true;
+          continue;
+        }
+        const field = this.walkField(i);
         const factor = dens.speedFactor[dens.cellAt(x0, y0)] as number;
-        if (this.follow(i, field, v0 * factor)) walkedSomewhere = true;
+        this.prepareWalk(i);
+        if (this.follow(i, field, this.walkSpeed(i, v0) * factor)) walkedSomewhere = true;
+        if (mode === Mode.Approach) this.afterApproachStep(i, field);
         if (mode === Mode.ToDestination && field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) === 0) {
           a.mode[i] = Mode.Done;
           a.insideTime[i] = this.sim.now;
@@ -1651,6 +1977,8 @@ class PedestrianRun implements Run {
         // Inside the lot, off the walking grid: a straight walk at free speed.
         walkedSomewhere = true;
         if (this.straightOffGrid(i, a.tx[i] as number, a.ty[i] as number, v0)) {
+          a.waypoint[i] = (a.waypoint[i] as number) + (mode === Mode.ExitCar ? 1 : -1);
+          if (this.waypointTarget(i)) continue;
           if (mode === Mode.ExitCar) this.enterOnFoot(i);
           else {
             const car = a.car[i] as number;
@@ -1660,9 +1988,14 @@ class PedestrianRun implements Run {
           }
         }
       } else if (mode === Mode.ToHome || mode === Mode.ToLot) {
+        if (this.halted(i)) {
+          walkedSomewhere = true;
+          continue;
+        }
         const field = mode === Mode.ToHome ? (this.homeFields[a.source[i] as number] as FlowField) : (this.lotFields[(this.world as VehicleWorld).lotOfCar(a.car[i] as number)] as FlowField);
         const factor = dens.speedFactor[dens.cellAt(x0, y0)] as number;
-        if (this.follow(i, field, v0 * factor)) walkedSomewhere = true;
+        this.prepareWalk(i);
+        if (this.follow(i, field, this.walkSpeed(i, v0) * factor)) walkedSomewhere = true;
         if (field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) === 0) {
           if (mode === Mode.ToHome) this.departed(i);
           else this.toCar(i);
@@ -1675,6 +2008,416 @@ class PedestrianRun implements Run {
     this.updateStuck();
     if (walkedSomewhere) this.lastProgress = this.sim.now;
     if (this.crossingWait) this.countOnCrossings();
+  }
+
+  // --- Realistic behaviour (behaviour.ts, D-081) ---
+
+  /** The next number of person i's Activity stream. */
+  private draw(i: number): number {
+    const a = this.agents;
+    const k = a.behDraws[i] as number;
+    a.behDraws[i] = k + 1;
+    return uniform(this.seed, RandomStream.Activity, i, k);
+  }
+
+  private between(i: number, lo: number, hi: number): number {
+    return lo + (hi - lo) * this.draw(i);
+  }
+
+  /**
+   * Person i does `act` until `until` (at least MIN_ACTIVITY_HOLD after it starts). A different
+   * activity only replaces one that has been shown for MIN_ACTIVITY_HOLD; otherwise nothing changes
+   * (the next segment is drawn once the hold is over) and the result is false.
+   */
+  private setActivity(i: number, act: number, until: number): boolean {
+    const a = this.agents;
+    const now = this.sim.now;
+    const since = a.actSince[i] as number;
+    if (a.activity[i] !== act) {
+      if (now - since < MIN_ACTIVITY_HOLD) {
+        a.actUntil[i] = since + MIN_ACTIVITY_HOLD;
+        return false;
+      }
+      a.activity[i] = act;
+      a.actSince[i] = now;
+      a.actUntil[i] = until > now + MIN_ACTIVITY_HOLD ? until : now + MIN_ACTIVITY_HOLD;
+      return true;
+    }
+    const min = since + MIN_ACTIVITY_HOLD;
+    a.actUntil[i] = until > min ? until : min;
+    return true;
+  }
+
+  /** A person starts walking towards the entry lanes (or a destination): pace stays, everything else starts afresh; detours and meet-ups are set up. */
+  private startWalking(i: number): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    // A new arrival starts with its first activity segment right away (one out of a car keeps
+    // showing what it did while walking out of the car park for at least the hold time).
+    if (a.activity[i] !== Activity.None || a.state[i] !== AgentState.Walking || (a.car[i] as number) < 0) {
+      a.activity[i] = Activity.None;
+      a.actSince[i] = now - MIN_ACTIVITY_HOLD;
+    }
+    a.actUntil[i] = now;
+    a.haltUntil[i] = 0;
+    a.poi[i] = -1;
+    a.poiLeft[i] = 0;
+    a.meet[i] = 0;
+    a.meetWith[i] = -1;
+    if (a.mode[i] === Mode.Approach && a.stage[i] === Stage.Entry) this.setUpJourney(i);
+    const before = a.actSince[i] as number;
+    this.nextActivity(i);
+    // A first segment of nothing in particular starts now (it is shown from now on).
+    if (a.activity[i] === Activity.None && a.actSince[i] === before && before < now) {
+      a.actSince[i] = now;
+      if ((a.actUntil[i] as number) < now + MIN_ACTIVITY_HOLD) a.actUntil[i] = now + MIN_ACTIVITY_HOLD;
+    }
+  }
+
+  /** Detours and meet-ups of a person who has just started walking towards the entry lanes. */
+  private setUpJourney(i: number): void {
+    const a = this.agents;
+    const leader = a.group[i] as number;
+    const late = this.lateFirst[leader] as number;
+    if (late >= 0) {
+      // A meet-up: the first part waits at a meeting spot, the late part walks there.
+      if (i < late) {
+        a.meet[i] = 1;
+        a.meetWith[i] = late;
+        a.poi[i] = i === leader ? this.pickPoi(i, -1, 3) : (a.poi[leader] as number);
+      } else if (a.meet[leader] === 1) {
+        a.meet[i] = 2;
+        a.meetWith[i] = leader;
+        a.poi[i] = a.poi[leader] as number;
+      }
+      return;
+    }
+    if (i !== leader) {
+      // Arrives with the leader (just after it this tick) and shares its detour.
+      a.poi[i] = a.poi[leader] as number;
+      a.poiLeft[i] = a.poiLeft[leader] as number;
+      return;
+    }
+    const share = this.beh.detourShare[a.pace[i] as number] ?? 0;
+    if (share > 0 && this.poiFields.length > 0 && uniform(this.seed, RandomStream.Detour, i, 0) < share) {
+      a.poi[i] = this.pickPoi(i, -1, 0);
+      if ((a.poi[i] as number) >= 0 && uniform(this.seed, RandomStream.Detour, i, 1) < this.beh.secondPoiShare) a.poiLeft[i] = 1;
+    }
+  }
+
+  /**
+   * A point of interest for person i, other than `exclude`, whose detour (extra walk compared with
+   * heading straight for the lanes) is at most maxDetour: the smallest detour (`draw` < 0, a meeting
+   * spot), or drawn with weight 1 / (1 + detour / 10 m) (Detour stream, index 2 + draw). −1 if none.
+   */
+  private pickPoi(i: number, exclude: number, draw: number): number {
+    const count = this.poiFields.length;
+    if (count === 0 || !this.model.hasEntryLanes) return -1;
+    const grid = this.model.grid;
+    const entry = (this.model.stageSets[0] as { field: FlowField }).field;
+    const cell = grid.cellAt(this.agents.x[i] as number, this.agents.y[i] as number);
+    const here = entry.distanceAt(cell);
+    if (here === Infinity) return -1;
+    let best = -1;
+    let bestExtra = Infinity;
+    let total = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const target = pass === 1 ? uniform(this.seed, RandomStream.Detour, i, 2 + draw) * total : 0;
+      let acc = 0;
+      for (let p = 0; p < count; p++) {
+        if (p === exclude) continue;
+        const extra = (this.poiFields[p] as FlowField).distanceAt(cell) + entry.distanceAt(grid.cellAt(this.poiX[p] as number, this.poiY[p] as number)) - here;
+        if (!(extra <= this.beh.maxDetour)) continue;
+        // A spot already crowded is not where anyone goes to look around or wait.
+        if ((this.densityGrid.density[this.densityGrid.cellAt(this.poiX[p] as number, this.poiY[p] as number)] as number) > this.beh.poiMaxDensity) continue;
+        if (draw < 0) {
+          if (extra < bestExtra) {
+            bestExtra = extra;
+            best = p;
+          }
+          continue;
+        }
+        const w = 1 / (1 + (extra > 0 ? extra : 0) / 10);
+        if (pass === 0) total += w;
+        else {
+          acc += w;
+          best = p;
+          if (acc > target) return p;
+        }
+      }
+      if (draw < 0 || total <= 0) break;
+    }
+    return best;
+  }
+
+  /** The flow field a walker (Approach or ToDestination) follows: its point of interest's, its stage set's, or the destinations'. */
+  private walkField(i: number): FlowField {
+    const a = this.agents;
+    if (a.mode[i] !== Mode.Approach) return this.model.destinationField;
+    const poi = a.poi[i] as number;
+    if (poi >= 0) return this.poiFields[poi] as FlowField;
+    return (this.model.stageSets[a.stageSet[i] as number] as { field: FlowField }).field;
+  }
+
+  /** True (and the agent stands still) during a planned stop. */
+  private halted(i: number): boolean {
+    if (this.sim.now >= (this.agents.haltUntil[i] as number)) return false;
+    this.still(i);
+    return true;
+  }
+
+  /** A walker's speed before density: free speed, slower on the phone, adjusted to keep the group together. */
+  private walkSpeed(i: number, v0: number): number {
+    let f = this.agents.activity[i] === Activity.Phone ? this.beh.phoneSpeedFactor : 1;
+    const lag = this.lag[i] as number;
+    if (lag > COHESION_BEHIND) f *= CATCH_UP;
+    else if (lag < -COHESION_AHEAD) f *= HOLD_BACK;
+    const behind = this.behind[i] as number;
+    if (behind > COHESION_WAIT) f *= LEADER_SLOW;
+    const v = v0 * f;
+    return v > this.beh.maxSpeed ? this.beh.maxSpeed : v;
+  }
+
+  /** Sets the meander and the pull towards the leader for the walker's next follow(). */
+  private prepareWalk(i: number): void {
+    const a = this.agents;
+    this.lateral = this.meander(i);
+    const lag = this.lag[i] as number;
+    if (lag === lag) {
+      const leader = a.group[i] as number;
+      const dx = (a.x[leader] as number) - (a.x[i] as number);
+      const dy = (a.y[leader] as number) - (a.y[i] as number);
+      const d2 = dx * dx + dy * dy;
+      if (d2 > GROUP_PULL_FROM * GROUP_PULL_FROM) {
+        this.pullX = dx * GROUP_PULL;
+        this.pullY = dy * GROUP_PULL;
+      }
+    }
+  }
+
+  /** Smooth sideways meander (m) of person i now: value noise over meanderPeriod, by pace. */
+  private meander(i: number): number {
+    const amp = this.beh.meanderAmplitude[this.agents.pace[i] as number] ?? 0;
+    if (amp <= 0 || this.beh.meanderPeriod <= 0) return 0;
+    const t = this.sim.now / this.beh.meanderPeriod + ((i * 0.6180339887498949) % 1);
+    const k = Math.floor(t);
+    const known = this.meanderK[i] as number;
+    if (known !== k) {
+      this.meanderA[i] = known === k - 1 ? (this.meanderB[i] as number) : meanderKnot(this.seed, RandomStream.Meander, i, k);
+      this.meanderB[i] = meanderKnot(this.seed, RandomStream.Meander, i, k + 1);
+      this.meanderK[i] = k;
+    }
+    return amp * smooth(this.meanderA[i] as number, this.meanderB[i] as number, t - k);
+  }
+
+  /** After a walker's step towards the entry lanes: arriving at a point of interest or meeting spot, or starting to wait on the path. */
+  private afterApproachStep(i: number, field: FlowField): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const grid = this.model.grid;
+    const poi = a.poi[i] as number;
+    const meet = a.meet[i] as number;
+    if (poi < 0) {
+      // A meet-up without a spot: the first part's leader waits on its path, before the lanes.
+      if (meet === 1 && a.group[i] === i && field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) <= this.decisionDistance + this.beh.meetMargin) this.startWaiting(i);
+      return;
+    }
+    // Everyone stops somewhere of their own around the spot, not all on one point.
+    if (field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) > POI_REACHED + this.beh.poiSpread * uniform(this.seed, RandomStream.Detour, i, 9)) return;
+    // A follower walking with its leader stands there with it (its leader decides).
+    if (this.lag[i] === this.lag[i]) return;
+    if (meet === 1) {
+      this.startWaiting(i);
+      return;
+    }
+    if (meet === 2) {
+      // The late part has reached the meeting spot.
+      const leader = a.meetWith[i] as number;
+      if (leader >= 0 && a.meet[leader] === 1) this.endMeeting(leader, true);
+      else a.meet[i] = 0;
+      return;
+    }
+    const left = a.poiLeft[i] as number;
+    if ((left & POI_LOOKED) === 0) {
+      // Look around for a while.
+      const look = this.between(i, this.beh.lookTime[0], this.beh.lookTime[1]);
+      a.haltUntil[i] = now + look;
+      this.setActivity(i, Activity.LookingAround, now + look);
+      a.poiLeft[i] = left | POI_LOOKED;
+    } else {
+      // Looked: on to the next point of interest, or to the lanes.
+      a.poiLeft[i] = 0;
+      a.poi[i] = (left & 1) === 1 ? this.pickPoi(i, poi, 1) : -1;
+    }
+  }
+
+  /** A meet-up's first part stops and waits (until the others arrive or it gives up). */
+  private startWaiting(i: number): void {
+    const a = this.agents;
+    a.haltUntil[i] = Infinity;
+    this.setActivity(i, Activity.WaitingForSomeone, Infinity);
+  }
+
+  /**
+   * Per tick (by the first part's leader): has the late part arrived? Met once its first member is
+   * within 4 m, or has walked past (closer to the lanes); gives up if it never comes (turned away,
+   * went on, or meetGiveUp after either part arrived).
+   */
+  private checkMeeting(leader: number): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const late = a.meetWith[leader] as number;
+    const st = late >= 0 ? (a.state[late] as number) : AgentState.TurnedAway;
+    if (st === AgentState.Pending) {
+      if (now - (a.arrivalTime[leader] as number) > this.beh.meetGiveUp) this.endMeeting(leader, false);
+      return;
+    }
+    if (st !== AgentState.Walking || a.mode[late] !== Mode.Approach || a.stage[late] !== Stage.Entry) {
+      this.endMeeting(leader, false);
+      return;
+    }
+    const dx = (a.x[late] as number) - (a.x[leader] as number);
+    const dy = (a.y[late] as number) - (a.y[leader] as number);
+    let met = dx * dx + dy * dy <= MEET_RADIUS_2;
+    if (!met && (a.poi[leader] as number) < 0 && this.model.hasEntryLanes) {
+      const entry = (this.model.stageSets[0] as { field: FlowField }).field;
+      const grid = this.model.grid;
+      met = entry.distanceAt(grid.cellAt(a.x[late] as number, a.y[late] as number)) < entry.distanceAt(grid.cellAt(a.x[leader] as number, a.y[leader] as number)) - 1;
+    }
+    if (met) this.endMeeting(leader, true);
+    else if (now - (a.arrivalTime[late] as number) > this.beh.meetGiveUp) this.endMeeting(leader, false);
+  }
+
+  /** The meet-up of `leader`'s group is over: they greet (met) or the first part goes on alone. */
+  private endMeeting(leader: number, met: boolean): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const size = this.groupSize[leader] as number;
+    for (let j = leader; j < leader + size; j++) {
+      if (a.meet[j] === 0) continue;
+      a.meet[j] = 0;
+      if (a.state[j] !== AgentState.Walking) continue;
+      if (a.mode[j] === Mode.Approach && (a.poi[j] as number) >= 0) {
+        a.poi[j] = -1;
+        a.poiLeft[j] = 0;
+      }
+      if (met) {
+        const greet = this.between(j, this.beh.greetTime[0], this.beh.greetTime[1]);
+        a.haltUntil[j] = now + greet;
+        this.setActivity(j, Activity.Greeting, now + greet);
+      } else {
+        if ((a.haltUntil[j] as number) > now) a.haltUntil[j] = now;
+        if (a.activity[j] === Activity.WaitingForSomeone) this.setActivity(j, Activity.None, now + MIN_ACTIVITY_HOLD);
+      }
+    }
+  }
+
+  /** True if another member of i's group stands committed to the same lane (they talk). */
+  private talkPartner(i: number): boolean {
+    const a = this.agents;
+    const leader = a.group[i] as number;
+    const size = this.groupSize[leader] as number;
+    if (size < 2) return false;
+    const lane = a.lane[i] as number;
+    for (let j = leader; j < leader + size; j++) if (j !== i && a.state[j] === AgentState.Queuing && a.lane[j] === lane) return true;
+    return false;
+  }
+
+  /** The next activity segment of person i, from what they are doing now (behaviour.ts item 3). */
+  private nextActivity(i: number): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const beh = this.beh;
+    const st = a.state[i] as number;
+    const mode = a.mode[i] as number;
+    if (st === AgentState.InService || mode === Mode.Service) {
+      this.setActivity(i, Activity.None, now + 5);
+      return;
+    }
+    if (st === AgentState.Queuing && (mode === Mode.InLine || mode === Mode.NoLane || (mode === Mode.ToLine && !Number.isNaN(a.lineJoin[i] as number)))) {
+      // Standing in a line.
+      const u = this.draw(i);
+      if (this.talkPartner(i)) this.setActivity(i, Activity.Talking, now + this.between(i, 10, 40));
+      else if (u < beh.phoneInLineShare) this.setActivity(i, Activity.Phone, now + this.between(i, 15, 60));
+      else this.setActivity(i, Activity.None, now + this.between(i, 5, 20));
+      return;
+    }
+    const walking = st === AgentState.Walking && (mode === Mode.Approach || mode === Mode.ToDestination || mode === Mode.ToHome || mode === Mode.ToLot);
+    if (walking || (st === AgentState.Queuing && mode === Mode.ToLine)) {
+      if ((a.haltUntil[i] as number) === Infinity) return;
+      const pace = a.pace[i] as number;
+      const phone = beh.phoneShare[pace] ?? 0;
+      const look = beh.lookStopShare[pace] ?? 0;
+      const u = this.draw(i);
+      if (u < phone) {
+        const settled = now - (a.arrivalTime[i] as number) >= SETTLE_TIME;
+        if (this.setActivity(i, Activity.Phone, now + this.between(i, 10, 40)) && walking && settled && this.draw(i) < beh.phoneStopShare) {
+          const stop = now + this.between(i, 2, 6);
+          if (stop > (a.haltUntil[i] as number)) a.haltUntil[i] = stop;
+        }
+      } else if (u < phone + look && walking && now - (a.arrivalTime[i] as number) >= SETTLE_TIME && this.mayLookAround(i)) {
+        const d = this.between(i, 3, 8);
+        if (this.setActivity(i, Activity.LookingAround, now + d) && now + d > (a.haltUntil[i] as number)) a.haltUntil[i] = now + d;
+      } else this.setActivity(i, Activity.None, now + this.between(i, 8, 30));
+      return;
+    }
+    this.setActivity(i, Activity.None, now + 5);
+  }
+
+  /** A spontaneous stop to look around: inside on the way to a destination, or well before the lanes when not on a detour or meeting anyone. */
+  private mayLookAround(i: number): boolean {
+    const a = this.agents;
+    const mode = a.mode[i] as number;
+    if (mode === Mode.ToDestination) return true;
+    if (mode !== Mode.Approach || (a.poi[i] as number) >= 0 || a.meet[i] !== 0) return false;
+    const set = this.model.stageSets[a.stageSet[i] as number];
+    return set !== undefined && set.field.distanceAt(this.model.grid.cellAt(a.x[i] as number, a.y[i] as number)) > this.decisionDistance + 5;
+  }
+
+  /**
+   * Per tick, before movement, in id order: meet-ups, activity segments, and group cohesion (each
+   * follower's lag behind its leader along their shared field, each leader's largest lag; a
+   * follower stops with its stopped leader and waits when far ahead of it).
+   */
+  private behaviourTick(): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const grid = this.model.grid;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      this.lag[i] = NaN;
+      this.behind[i] = 0;
+      const st = a.state[i] as number;
+      if (st !== AgentState.Walking && st !== AgentState.Queuing && st !== AgentState.InService) continue;
+      if (a.meet[i] === 1 && a.group[i] === i) this.checkMeeting(i);
+      if (now >= (a.actUntil[i] as number)) this.nextActivity(i);
+      if (st !== AgentState.Walking) continue;
+      const mode = a.mode[i] as number;
+      if (mode !== Mode.Approach && mode !== Mode.ToDestination) continue;
+      if (a.meet[i] === 1 && (a.haltUntil[i] as number) === Infinity && a.activity[i] !== Activity.WaitingForSomeone) this.setActivity(i, Activity.WaitingForSomeone, Infinity);
+      const leader = a.group[i] as number;
+      if (leader === i || a.state[leader] !== AgentState.Walking || a.mode[leader] !== mode || a.stageSet[leader] !== a.stageSet[i]) continue;
+      if (mode === Mode.Approach) a.poi[i] = a.poi[leader] as number;
+      // Just arrived: everyone first walks off the spot where people keep arriving.
+      if (now - (a.arrivalTime[i] as number) < SETTLE_TIME) continue;
+      const field = this.walkField(i);
+      const di = field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number));
+      const dl = field.distanceAt(grid.cellAt(a.x[leader] as number, a.y[leader] as number));
+      if (di === Infinity || dl === Infinity) continue;
+      const lag = di - dl;
+      if (lag > COHESION_RANGE || lag < -COHESION_RANGE) continue;
+      this.lag[i] = lag;
+      if (lag > (this.behind[leader] as number)) this.behind[leader] = lag;
+      const dx = (a.x[leader] as number) - (a.x[i] as number);
+      const dy = (a.y[leader] as number) - (a.y[i] as number);
+      const leaderHalt = a.haltUntil[leader] as number;
+      if (now < leaderHalt && dx * dx + dy * dy <= GROUP_NEAR_2) {
+        // Stand with the leader (looking around or waiting with it).
+        if ((a.haltUntil[i] as number) < leaderHalt) a.haltUntil[i] = leaderHalt;
+        const act = a.activity[leader] as number;
+        if ((act === Activity.LookingAround || act === Activity.WaitingForSomeone) && a.activity[i] !== act) this.setActivity(i, act, a.actUntil[leader] as number);
+      }
+    }
   }
 
   // --- Personal space (crowd.ts, D-080) ---
@@ -1791,8 +2534,12 @@ class PedestrianRun implements Run {
     if (side > 1) side = 1;
     else if (side < -1) side = -1;
     if (brake > 1) brake = 1;
-    let sx = ux * (1 - AVOID_BRAKE * brake) + px * AVOID_SIDE * side + pushX * AVOID_PUSH;
-    let sy = uy * (1 - AVOID_BRAKE * brake) + py * AVOID_SIDE * side + pushY * AVOID_PUSH;
+    // Someone in a hurry brakes less and steps aside more: they overtake (behaviour.ts item 1).
+    const hurried = a.pace[i] === Pace.Hurried;
+    const brakeW = hurried ? HURRIED_BRAKE : AVOID_BRAKE;
+    const sideW = hurried ? HURRIED_SIDE : AVOID_SIDE;
+    let sx = ux * (1 - brakeW * brake) + px * sideW * side + pushX * AVOID_PUSH;
+    let sy = uy * (1 - brakeW * brake) + py * sideW * side + pushY * AVOID_PUSH;
     // Never backwards along the walking direction.
     const fwd = sx * ux + sy * uy;
     if (fwd < 0) {
@@ -2097,11 +2844,34 @@ class PedestrianRun implements Run {
       this.still(i);
       return false;
     }
-    const tx = grid.centreX(next) + (a.offsetX[i] as number);
-    const ty = grid.centreY(next) + (a.offsetY[i] as number);
-    const dx = tx - x;
-    const dy = ty - y;
-    const len = Math.sqrt(dx * dx + dy * dy);
+    let tx = grid.centreX(next) + (a.offsetX[i] as number);
+    let ty = grid.centreY(next) + (a.offsetY[i] as number);
+    let dx = tx - x;
+    let dy = ty - y;
+    let len = Math.sqrt(dx * dx + dy * dy);
+    // Meander and the pull towards the group's leader (behaviour.ts): the target moves sideways.
+    const lateral = this.lateral;
+    const pullX = this.pullX;
+    const pullY = this.pullY;
+    this.lateral = 0;
+    this.pullX = 0;
+    this.pullY = 0;
+    if ((lateral !== 0 || pullX !== 0 || pullY !== 0) && len > 1e-9) {
+      const px = -dy / len;
+      const py = dx / len;
+      let shift = lateral + pullX * px + pullY * py;
+      if (shift > MAX_LATERAL) shift = MAX_LATERAL;
+      else if (shift < -MAX_LATERAL) shift = -MAX_LATERAL;
+      const sx = tx + px * shift;
+      const sy = ty + py * shift;
+      if (grid.isWalkableAt(sx, sy)) {
+        tx = sx;
+        ty = sy;
+        dx = tx - x;
+        dy = ty - y;
+        len = Math.sqrt(dx * dx + dy * dy);
+      }
+    }
     const step = speed * TICK_SECONDS;
     if (len <= 1e-9) {
       this.still(i);

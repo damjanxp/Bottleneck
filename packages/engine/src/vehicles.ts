@@ -74,7 +74,7 @@ import { sampleCategorical } from "./distributions.ts";
 import { toLocal, type LocalFrame } from "./geometry.ts";
 import type { LaneBank, ServiceOutcome } from "./lanes.ts";
 import { RandomStream as RandomStreamEnum, uniform } from "./rng.ts";
-import { RoadNetwork, polylineLength, project, type PolylineInput } from "./roadNetwork.ts";
+import { RoadNetwork, polylineLength, project, type Edge, type PolylineInput } from "./roadNetwork.ts";
 import { distributionMoments, makeSampler, type Sampler } from "./sampling.ts";
 
 const AgentState = { ...AgentStateEnum };
@@ -997,6 +997,136 @@ export class VehicleWorld {
     const lot = this.lots[this.cars.lot[car] as number] as LotModel;
     const s = this.cars.stall[car] as number;
     return { x: lot.stallX[s] as number, y: lot.stallY[s] as number };
+  }
+
+  /**
+   * The walk between a stall and its lot's walking exit (D-081, behaviour.ts item 7), as flat local
+   * waypoints [x0, y0, x1, y1, ...] from the stall centre to the walking exit (as drawn): out to the
+   * stall's access point on its aisle, along the lot's aisles by the shortest walking distance
+   * (both ways on every aisle) to the aisle point nearest the walking exit, then to the exit.
+   * A pure function of (lot, stall), cached. Without a usable aisle path: stall, exit.
+   */
+  walkPath(lot: number, stall: number): Float64Array {
+    let perLot = this.walkPaths[lot];
+    if (perLot === undefined) {
+      perLot = [];
+      this.walkPaths[lot] = perLot;
+    }
+    const cached = perLot[stall];
+    if (cached !== undefined) return cached;
+    const path = this.buildWalkPath(lot, stall);
+    perLot[stall] = path;
+    return path;
+  }
+
+  /** Caches (looked up by key, never iterated, so their order does not matter). */
+  private readonly walkPaths: Float64Array[][] = [];
+  private readonly walkGraphs = new Map<number, WalkGraph | null>();
+
+  /** Shortest walking distance from every node to the aisle point nearest the lot's walking exit, over the lot's aisles (Dijkstra, ties by node id). */
+  private walkGraph(lot: number): WalkGraph | null {
+    const known = this.walkGraphs.get(lot);
+    if (known !== undefined) return known;
+    const net = this.network;
+    const model = this.lots[lot] as LotModel;
+    const isAisle = (pi: number) => (net.polylines[pi] as PolylineInput).kind === 1 && (net.polylines[pi] as PolylineInput).owner === lot;
+    const hit = net.nearestOnPolylines(model.walkX, model.walkY, isAisle);
+    const place = hit === null ? null : net.placeOnPolyline(hit.polyline, hit.along, true);
+    let graph: WalkGraph | null = null;
+    if (place !== null) {
+      const nodes = net.nodeX.length;
+      const dist = new Float64Array(nodes).fill(Infinity);
+      const via = new Int32Array(nodes).fill(-1);
+      const done = new Uint8Array(nodes);
+      const target = net.edges[place.edge] as Edge;
+      dist[target.from] = place.pos;
+      via[target.from] = -2;
+      if (target.length - place.pos < (dist[target.to] as number)) {
+        dist[target.to] = target.length - place.pos;
+        via[target.to] = -2;
+      }
+      const aisleEdges = net.edges.filter((e) => e.kind === 1 && e.owner === lot);
+      for (;;) {
+        let u = -1;
+        let best = Infinity;
+        for (let k = 0; k < nodes; k++) {
+          if (done[k] === 0 && (dist[k] as number) < best) {
+            best = dist[k] as number;
+            u = k;
+          }
+        }
+        if (u < 0) break;
+        done[u] = 1;
+        for (const e of aisleEdges) {
+          const v = e.from === u ? e.to : e.to === u ? e.from : -1;
+          if (v < 0 || done[v] === 1) continue;
+          const nd = best + e.length;
+          if (nd < (dist[v] as number)) {
+            dist[v] = nd;
+            via[v] = e.id;
+          }
+        }
+      }
+      graph = { dist, via, edge: place.edge, pos: place.pos };
+    }
+    this.walkGraphs.set(lot, graph);
+    return graph;
+  }
+
+  private buildWalkPath(lot: number, stall: number): Float64Array {
+    const model = this.lots[lot] as LotModel;
+    const net = this.network;
+    const pts: number[] = [model.stallX[stall] as number, model.stallY[stall] as number];
+    const g = this.walkGraph(lot);
+    const finish = (): Float64Array => {
+      pts.push(model.walkX, model.walkY);
+      return Float64Array.from(pts);
+    };
+    if (g === null) return finish();
+    const a = net.edges[model.accessEdge[stall] as number] as Edge;
+    const pa = model.accessPos[stall] as number;
+    pts.push(model.accessX[stall] as number, model.accessY[stall] as number);
+    const target = net.edges[g.edge] as Edge;
+    // Same piece of aisle as the exit point: straight along it.
+    if (a.id === target.id || a.id === target.twin) {
+      const p = a.id === target.id ? pa : target.length - pa;
+      appendAlong(target, p, g.pos, pts);
+      return finish();
+    }
+    const viaFrom = pa + (g.dist[a.from] as number);
+    const viaTo = a.length - pa + (g.dist[a.to] as number);
+    if (viaFrom === Infinity && viaTo === Infinity) return finish();
+    let u: number;
+    if (viaFrom <= viaTo) {
+      appendAlong(a, pa, 0, pts);
+      u = a.from;
+    } else {
+      appendAlong(a, pa, a.length, pts);
+      u = a.to;
+    }
+    // Follow the node chain towards the exit point.
+    for (let guard = 0; guard <= net.nodeX.length; guard++) {
+      const step = g.via[u] as number;
+      if (step === -2) {
+        appendAlong(target, u === target.from ? 0 : target.length, g.pos, pts);
+        break;
+      }
+      if (step < 0) break;
+      const e = net.edges[step] as Edge;
+      if (e.from === u) {
+        appendAlong(e, 0, e.length, pts);
+        u = e.to;
+      } else {
+        appendAlong(e, e.length, 0, pts);
+        u = e.from;
+      }
+    }
+    return finish();
+  }
+
+  /** The stall a car holds (−1 if none). */
+  stallOf(car: number): number {
+    return this.cars.stall[car] as number;
   }
 
   // --- Lane bank callbacks (barrier lanes) ---
@@ -2228,6 +2358,34 @@ export interface VehicleState {
 export interface PackedInts {
   readonly data: Float64Array;
   readonly offsets: Int32Array;
+}
+
+/** Walking distances over a lot's aisles to the point nearest its walking exit (VehicleWorld.walkPath). */
+interface WalkGraph {
+  /** Per network node: walking distance to the exit point; Infinity if not connected by the lot's aisles. */
+  readonly dist: Float64Array;
+  /** Per node: the edge to walk next towards the exit point, −2 if the exit point's own edge, −1 if none. */
+  readonly via: Int32Array;
+  /** The exit point: a place on an aisle. */
+  readonly edge: number;
+  readonly pos: number;
+}
+
+/** Appends the points of edge `e` walked from offset `from` to offset `to` (either direction): its inner vertices, then the end point. */
+function appendAlong(e: Edge, from: number, to: number, out: number[]): void {
+  const cum = e.cum;
+  if (to >= from) {
+    for (let k = 0; k < cum.length; k++) if ((cum[k] as number) > from && (cum[k] as number) < to) out.push(e.xs[k] as number, e.ys[k] as number);
+  } else {
+    for (let k = cum.length - 1; k >= 0; k--) if ((cum[k] as number) < from && (cum[k] as number) > to) out.push(e.xs[k] as number, e.ys[k] as number);
+  }
+  // The end point, interpolated on its segment.
+  let k = 1;
+  while (k < cum.length - 1 && (cum[k] as number) < to) k++;
+  const c0 = cum[k - 1] as number;
+  const seg = (cum[k] as number) - c0;
+  const f = seg > 0 ? Math.min(1, Math.max(0, (to - c0) / seg)) : 0;
+  out.push((e.xs[k - 1] as number) + ((e.xs[k] as number) - (e.xs[k - 1] as number)) * f, (e.ys[k - 1] as number) + ((e.ys[k] as number) - (e.ys[k - 1] as number)) * f);
 }
 
 function packInts(lists: readonly (readonly number[])[]): PackedInts {

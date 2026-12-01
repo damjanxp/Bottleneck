@@ -148,9 +148,12 @@ describe("lane failure", () => {
   it("failing 2 of 4 lanes 30 min before the start raises the remaining lanes' maximum queue by at least 30%", () => {
     const base = runToEnd(createRun(laneFailureScenario(false).venue, laneFailureScenario(false).scenario)).metrics();
     const failed = runToEnd(createRun(laneFailureScenario(true).venue, laneFailureScenario(true).scenario)).metrics();
-    // About 85% utilisation before the failure.
+    // About 77% utilisation before the failure. People choose lanes from what they see, with a
+    // misjudged count, and groups change lanes only together (D-081), so the middle lanes are a
+    // little busier (0.80) than the outer ones (0.74).
     const pre = base.lanes.filter((l) => !l.manual).map((l) => l.metrics.utilisation);
-    for (const u of pre) expect(u).toBeGreaterThan(0.75);
+    expect(pre.reduce((s, u) => s + u, 0) / pre.length).toBeGreaterThan(0.75);
+    for (const u of pre) expect(u).toBeGreaterThan(0.65);
     for (const lane of [0, 3]) {
       const before = base.lanes[lane]!.metrics.maxQueue;
       const after = failed.lanes[lane]!.metrics.maxQueue;

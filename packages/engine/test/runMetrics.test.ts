@@ -15,6 +15,7 @@ import {
   distributionMoments,
   makeSampler,
   restoreRun,
+  snapshotLength,
   type Run,
   type RunCheckpoint,
 } from "../src/index.ts";
@@ -112,19 +113,31 @@ describe("metrics refinements", () => {
 });
 
 describe("groups", () => {
-  it("arrive together at one source, walk at one pace, and mostly choose the same lane", () => {
+  it("arrive together at one source (or in two parts, a meet-up), walk at one pace, and mostly choose the same lane", () => {
     const run = createRun(venueMinimal, { ...scenario, timedEvents: [] });
     const a = run.debug.agents;
     const sizes = new Map<number, number>();
+    let split = 0;
     for (let i = 0; i < run.agentCount; i++) {
       const leader = a.group[i]!;
       expect(leader).toBeLessThanOrEqual(i);
-      expect(a.arrivalTime[i]).toBe(a.arrivalTime[leader]);
+      // A meet-up (D-081): the later part arrives 2-8 minutes after the leader, together.
+      const delay = a.arrivalTime[i]! - a.arrivalTime[leader]!;
+      if (delay !== 0) {
+        expect(delay).toBeGreaterThanOrEqual(120);
+        expect(delay).toBeLessThanOrEqual(480);
+        if (a.arrivalTime[i - 1] === a.arrivalTime[leader]) split++;
+        else expect(a.arrivalTime[i]).toBe(a.arrivalTime[i - 1]);
+      }
       expect(a.source[i]).toBe(a.source[leader]);
       expect(a.freeSpeed[i]).toBe(a.freeSpeed[leader]);
       sizes.set(leader, (sizes.get(leader) ?? 0) + 1);
     }
     const counts = [...sizes.values()];
+    // About 15% of the groups of 2 or more arrive split (meetUpShare).
+    const multi = counts.filter((c) => c >= 2).length;
+    expect(split / multi).toBeGreaterThan(0.08);
+    expect(split / multi).toBeLessThan(0.25);
     expect(Math.max(...counts)).toBeLessThanOrEqual(5);
     const mean = run.agentCount / counts.length;
     expect(mean).toBeGreaterThan(1.9); // 2.2 expected with the default sizes
@@ -276,8 +289,8 @@ describe("checkpoints", () => {
       a.step();
       restored.step();
     }
-    const sa = new Float32Array(a.agentCount * 5);
-    const sb = new Float32Array(a.agentCount * 5);
+    const sa = new Float32Array(snapshotLength(a.agentCount));
+    const sb = new Float32Array(snapshotLength(a.agentCount));
     a.writeSnapshot(sa);
     restored.writeSnapshot(sb);
     expect(sb).toEqual(sa);

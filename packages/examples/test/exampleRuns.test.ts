@@ -126,8 +126,12 @@ describe("example scenarios, simulated", () => {
   it("the bus burst produces a clear temporary queue", () => {
     const base = r("fair-day-baseline");
     const burst = r("fair-day-bus-burst");
-    expect(burst.maxQueue("gate-a")).toBeGreaterThan(base.maxQueue("gate-a") * 1.5);
-    expect(burst.m.p95Wait).toBeGreaterThan(base.m.p95Wait * 1.15);
+    // Since the tram and the bus unload through their doors over two minutes (D-081) the crush at
+    // the gates is shorter than when 3,000 people appeared at once, and much of the delay is the
+    // walk through the dense crowd (not counted as waiting). Measured: gate A's longest queue 31
+    // against 22, p95 wait 92 s against 86 s (it was more than 1.5 × and 1.15 × before D-081).
+    expect(burst.maxQueue("gate-a")).toBeGreaterThan(base.maxQueue("gate-a") * 1.3);
+    expect(burst.m.p95Wait).toBeGreaterThan(base.m.p95Wait);
     expect(burst.m.meanWait).toBeGreaterThan(base.m.meanWait);
   });
 
