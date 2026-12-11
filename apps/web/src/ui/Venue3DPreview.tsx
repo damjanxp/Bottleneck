@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { createRun } from "@bottleneck/engine";
 import type { Scenario, Venue } from "@bottleneck/schema";
 import { strings } from "../strings.ts";
-import { btnGhost, overlay } from "./styles.ts";
+import { QueueLoader } from "./icons.tsx";
+import { btnIcon, overlay } from "./styles.ts";
+import { EditorIcon } from "./venueEditorIcons.tsx";
 
 const V = strings.venueEditor.preview3d;
 
@@ -33,6 +35,7 @@ export function Venue3DPreview({ venue, onClose }: { venue: Venue; onClose(): vo
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -50,6 +53,7 @@ export function Venue3DPreview({ venue, onClose }: { venue: Venue; onClose(): vo
         r.setReferenceClock("17:00");
         r.setVenue(venue, layout.lanes, layout.vehicleLayout);
         if (!layout.complete) setNote(V.partial);
+        setReady(true);
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(`${V.failed} ${e instanceof Error ? e.message : String(e)}`);
@@ -69,20 +73,24 @@ export function Venue3DPreview({ venue, onClose }: { venue: Venue; onClose(): vo
   return (
     <div className="absolute inset-0 z-20 bg-canvas" role="dialog" aria-modal="true" aria-label={V.title} data-testid="venue-3d-preview">
       <div ref={hostRef} className="absolute inset-0" />
-      <div className={`${overlay} absolute top-3 left-3 flex items-center gap-3 px-3 py-2 text-sm`}>
-        <span className="font-semibold">{V.title}</span>
-        <span className="hidden text-xs text-muted sm:inline">{V.hint}</span>
-        <button type="button" className={`${btnGhost} h-7 px-2 text-xs`} onClick={onClose}>
-          {V.close}
+      {!ready && !error && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <QueueLoader label={V.loading} />
+        </div>
+      )}
+      <div className={`${overlay} absolute top-3 left-3 flex items-center gap-2 py-1 pr-1 pl-3 text-sm`} title={V.hint}>
+        <span className="eyebrow">{V.title}</span>
+        <button type="button" className={`${btnIcon} size-7`} onClick={onClose} aria-label={V.close} title={V.close}>
+          <EditorIcon name="close" width={14} height={14} />
         </button>
       </div>
       {note && !error && (
-        <p className={`${overlay} absolute top-16 left-3 max-w-sm px-3 py-2 text-xs text-muted`} role="status">
+        <p className={`${overlay} absolute top-14 left-3 max-w-sm px-3 py-2 text-xs text-muted`} role="status">
           {note}
         </p>
       )}
       {error && (
-        <p className={`${overlay} absolute top-16 left-3 px-3 py-2 text-sm text-bad`} role="alert">
+        <p className={`${overlay} absolute top-14 left-3 px-3 py-2 text-sm text-bad`} role="alert">
           {error}
         </p>
       )}

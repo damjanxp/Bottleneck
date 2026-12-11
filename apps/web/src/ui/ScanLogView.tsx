@@ -10,7 +10,8 @@ import { formatCount, formatDuration } from "../sim/format.ts";
 import { elementName } from "../sim/parameters.ts";
 import { strings } from "../strings.ts";
 import { readPickedFile } from "./browserFiles.ts";
-import { btn, btnPrimary, card, input, labelText } from "./styles.ts";
+import { IconChevron, InfoTip, QueueLoader } from "./icons.tsx";
+import { btn, btnPrimary, card, cardTitle, chip, chipBad, details, detailsSummary, input, kpi, kpiLabel, kpiUnit, labelText, num, panel, table, td, th } from "./styles.ts";
 
 const OverlayChart = lazy(() => import("./CompareCharts.tsx").then((m) => ({ default: m.OverlayChart })));
 
@@ -57,106 +58,133 @@ export function ScanLogView({ venueId, entries, onApply }: { venueId: string; en
 
   return (
     <div className="flex flex-col gap-4">
-      <section className={card} aria-labelledby="scanlog-heading">
-        <h2 id="scanlog-heading" className="text-lg font-semibold">
-          {S.heading}
-        </h2>
-        <p className="mt-1 text-sm text-muted">{S.intro}</p>
-        <p className="mt-1 text-sm text-muted">{S.exportIntro}</p>
-        <p className="mt-1 text-xs text-subtle">{S.format}</p>
-        <div className="mt-3">
-          <button type="button" className={btn} onClick={() => fileRef.current?.click()}>
-            {S.import}
+      {/* The hero: what this page does, the import, and the CSV format behind a disclosure. */}
+      <section className={`${panel} bg-flow relative overflow-hidden`} aria-labelledby="scanlog-heading">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1">
+            <h2 id="scanlog-heading" className="font-display text-xl font-semibold tracking-tight">
+              {S.heading}
+            </h2>
+            <p className="mt-1 text-sm text-muted">{S.intro}</p>
+          </div>
+          <button type="button" className={fit ? btn : btnPrimary} onClick={() => fileRef.current?.click()}>
+            {fit ? S.importAnother : S.import}
           </button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" aria-label={S.import} onChange={() => void onFile()} />
         </div>
-        {imported && (
-          <div className="mt-3 text-sm" role="status">
-            <p>
-              {imported.fileName}: {S.rows(imported.rows)}
+        {imported ? (
+          <div className="mt-3 flex flex-col gap-1.5 text-sm" role="status">
+            <p className="flex flex-wrap items-center gap-1.5">
+              <span className={chip}>{imported.fileName}</span>
+              <span className={chip}>{S.rows(imported.rows)}</span>
+              {imported.errors.length > 0 && <span className={chipBad}>{S.errors(imported.errors.length)}</span>}
             </p>
             {imported.errors.length > 0 && (
-              <>
-                <p className="mt-1 text-bad">{S.errors(imported.errors.length)}</p>
-                <ul className="ml-5 list-disc text-xs">
-                  {imported.errors.slice(0, 10).map((e, k) => (
-                    <li key={k}>{e}</li>
-                  ))}
-                </ul>
-              </>
+              <ul className="ml-5 list-disc text-xs text-muted">
+                {imported.errors.slice(0, 10).map((e, k) => (
+                  <li key={k}>{e}</li>
+                ))}
+              </ul>
             )}
           </div>
+        ) : (
+          <QueueLoader className="mt-4 opacity-80" />
         )}
+        <details className={`${details} mt-4 max-w-2xl bg-sunken/70`}>
+          <summary className={detailsSummary}>
+            <IconChevron className="chevron transition-transform duration-200" width={12} height={12} />
+            {S.formatHeading}
+          </summary>
+          <div className="flex flex-col gap-1.5 px-3 pb-3 text-xs text-muted">
+            <p>{S.format}</p>
+            <p>{S.exportIntro}</p>
+          </div>
+        </details>
       </section>
 
       {fit && (
         <>
           <section className={card} aria-labelledby="scanlog-groups-heading">
-            <h2 id="scanlog-groups-heading" className="text-sm font-semibold text-subtle">
-              {S.groups}
-            </h2>
-            <table className="mt-2 w-full text-left text-sm">
-              <thead className="text-xs text-subtle">
-                <tr>
-                  <th className="py-1 pr-2 font-normal">{S.group}</th>
-                  <th className="py-1 pr-2 text-right font-normal">{S.meanService}</th>
-                  <th className="py-1 text-right font-normal">{S.intervals}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fit.groups.map((g) => (
-                  <tr key={g.group} className="border-t border-line">
-                    <td className="py-1 pr-2">{name(g.group)}</td>
-                    <td className="py-1 pr-2 text-right font-mono tabular-nums">{g.meanServiceTime === null ? S.noEstimate : `${g.meanServiceTime.toFixed(2)} s`}</td>
-                    <td className="py-1 text-right font-mono tabular-nums">{formatCount(g.busyIntervals)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer text-muted">{S.lanes}</summary>
-              <table className="mt-1 w-full text-left font-mono tabular-nums">
-                <thead className="font-sans text-subtle">
-                  <tr>
-                    <th className="font-normal">{strings.charts2.lane}</th>
-                    <th className="text-right font-normal">{S.passes}</th>
-                    <th className="text-right font-normal">{S.meanService}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fit.lanes.map((l) => (
-                    <tr key={l.lane}>
-                      <td>{l.lane}</td>
-                      <td className="text-right">{formatCount(l.passes)}</td>
-                      <td className="text-right">{l.meanServiceTime === null ? "–" : `${l.meanServiceTime.toFixed(2)} s`}</td>
+            <div className="flex items-center gap-1.5">
+              <h2 id="scanlog-groups-heading" className={cardTitle}>
+                {S.groups}
+              </h2>
+              <InfoTip text={S.groupsHint} />
+            </div>
+            <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {fit.groups.map((g) => (
+                <li key={g.group} className="rounded-lg border border-line bg-sunken/50 p-3">
+                  <p className={`${kpiLabel} truncate`} title={name(g.group)}>
+                    {name(g.group)}
+                  </p>
+                  <p className="mt-1.5">
+                    {g.meanServiceTime === null ? (
+                      <span className="text-sm text-subtle">{S.noEstimate}</span>
+                    ) : (
+                      <>
+                        <span className={kpi}>{g.meanServiceTime.toFixed(2)}</span>
+                        <span className={kpiUnit}>s</span>
+                        <span className="sr-only"> {S.meanService}</span>
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-subtle">{S.intervals(formatCount(g.busyIntervals))}</p>
+                </li>
+              ))}
+            </ul>
+            <details className={`${details} mt-3`}>
+              <summary className={detailsSummary}>
+                <IconChevron className="chevron transition-transform duration-200" width={12} height={12} />
+                {S.lanes}
+                <span className="ml-1 tabular text-subtle">{fit.lanes.length}</span>
+              </summary>
+              <div className="px-3 pb-3">
+                <table className={table}>
+                  <thead>
+                    <tr>
+                      <th className={th}>{strings.charts2.lane}</th>
+                      <th className={`${th} text-right`}>{S.passes}</th>
+                      <th className={`${th} text-right`}>{S.meanService}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {fit.lanes.map((l) => (
+                      <tr key={l.lane}>
+                        <td className={`${td} ${num}`}>{l.lane}</td>
+                        <td className={`${td} ${num} text-right`}>{formatCount(l.passes)}</td>
+                        <td className={`${td} ${num} text-right`}>{l.meanServiceTime === null ? "–" : `${l.meanServiceTime.toFixed(2)} s`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </details>
           </section>
 
           {fit.arrivals.length >= 2 && tl && (
             <section className={card} aria-labelledby="scanlog-arrivals-heading">
-              <h2 id="scanlog-arrivals-heading" className="text-sm font-semibold text-subtle">
-                {S.arrivals}
-              </h2>
-              <p className="mt-1 text-xs text-subtle">
-                {formatDuration(fit.lastTime - fit.firstTime)} · {fit.arrivals.length} points
-              </p>
-              <Suspense fallback={<p className="text-xs text-subtle">{strings.charts2.loading}</p>}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 id="scanlog-arrivals-heading" className={cardTitle}>
+                  {S.arrivals}
+                </h2>
+                <InfoTip text={S.arrivalsHint} />
+                <span className={`${chip} ml-auto`}>{formatDuration(fit.lastTime - fit.firstTime)}</span>
+                <span className={chip}>{S.points(fit.arrivals.length)}</span>
+              </div>
+              <Suspense fallback={<QueueLoader className="my-6" label={strings.charts2.loading} />}>
                 <OverlayChart data={{ x: fit.arrivals.map((p) => p.t), ys: [fit.arrivals.map((p) => p.weight)] }} labels={[S.arrivals]} anchor={tl.eventStart ?? tl.gatesOpen} fixedStart={tl.eventStart !== null} unit="" height={180} />
               </Suspense>
             </section>
           )}
 
           <section className={card} aria-labelledby="scanlog-apply-heading">
-            <h2 id="scanlog-apply-heading" className="text-sm font-semibold text-subtle">
-              {S.apply}
-            </h2>
-            <p className="mt-1 text-xs text-subtle">{S.applyHint}</p>
-            <p className="mt-1 text-xs text-subtle">{S.applyNote}</p>
-            <div className="mt-2 flex flex-wrap items-end gap-2">
+            <div className="flex items-center gap-1.5">
+              <h2 id="scanlog-apply-heading" className={cardTitle}>
+                {S.applyHeading}
+              </h2>
+              <InfoTip text={`${S.applyHint} ${S.applyNote}`} />
+            </div>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
               <label className={labelText}>
                 {S.applyBase}
                 <select className={input} value={base?.key ?? ""} onChange={(e) => setBaseKey(e.target.value)}>

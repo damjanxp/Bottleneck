@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import type { Point, Polygon, Venue } from "@bottleneck/schema";
 import { CLASS_CODE, NO_OVERRIDE, applyDetection, classMap, cleanOptions, clusterColours, type Cluster, type MapClass } from "../editor/autodetect.ts";
 import { calibrate, pixelToVenue, venueToPixel } from "../editor/calibration.ts";
@@ -17,9 +17,10 @@ import { strings } from "../strings.ts";
 import { loadVenueValidator } from "../validation/loadValidator.ts";
 import { CarParkPanel } from "./CarParkPanel.tsx";
 import { Venue3DPreview } from "./Venue3DPreview.tsx";
-import { InfoTip } from "./icons.tsx";
+import { IconCheck, IconChevron, IconFit, IconLayers, InfoTip, QueueLoader } from "./icons.tsx";
 import { centroidOf } from "../editor/geometry.ts";
-import { btn, btnGhost, btnPrimary, btnSmall, card, cardTitle, input, labelText, overlay, select } from "./styles.ts";
+import { btn, btnDanger, btnGhost, btnIcon, btnPrimary, btnSmall, chipBad, chipWarn, input, labelText, num, overlay, segment, segmentOn, segmented, select } from "./styles.ts";
+import { EditorIcon } from "./venueEditorIcons.tsx";
 import type { Server } from "./useServer.ts";
 
 const E = strings.venueEditor;
@@ -139,7 +140,38 @@ type Drag =
   | { kind: "gate"; a: Point; b: Point }
   | { kind: "stroke"; path: Point[] };
 
-const KIND_FILL: Record<AreaKind, string> = { walkable: "fill-[#faf9f6] dark:fill-[#1b1f27]", obstacle: "fill-[#d3d7de] dark:fill-[#2c323c]", destination: "fill-[#dcf3e8] dark:fill-[#123a2c]" };
+/** Canvas colours on the dark "Flow control" chrome (the selection and drafts in the accent cyan). */
+const C = {
+  ink: "#05070d",
+  select: "#22d3ee",
+  walkable: "#123c40",
+  walkableEdge: "#2dd4bf",
+  destination: "#0f3f2c",
+  destinationEdge: "#34d399",
+  obstacleFill: "#1a2440",
+  obstacleHatch: "#4b5b80",
+  obstacleEdge: "#7a89a6",
+  road: "#2b3448",
+  roadEdge: "#0a0f1c",
+  roadMark: "#e6edf7",
+  lot: "#fbbf24",
+  lotEdge: "#d97706",
+  aisle: "#3b4660",
+  stall: "#151c30",
+  stallEdge: "#a16207",
+  payStation: "#a78bfa",
+  entry: "#34d399",
+  exit: "#fb7185",
+  carSource: "#f59e0b",
+  label: "#e6edf7",
+  gate: "#e6edf7",
+  lane: "#34d399",
+  source: "#60a5fa",
+  error: "#fb7185",
+  warning: "#fbbf24",
+  calibrate: "#fb4d7a",
+};
+const KIND_FILL: Record<AreaKind, string> = { walkable: C.walkable, obstacle: C.obstacleFill, destination: C.destination };
 
 export function VenueEditor({ venueId, server, onSaved }: { venueId: string; server: Server; onSaved: (venueId: string) => void }) {
   const known = knownVenues();
@@ -183,6 +215,10 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
   });
   const [validator, setValidator] = useState<SchemaValidator | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const osmRef = useRef<HTMLInputElement | null>(null);
+  const imageRef = useRef<HTMLInputElement | null>(null);
+  /** The tool whose hint has served its purpose (the canvas was used with it): the hint fades. */
+  const [hintDoneFor, setHintDoneFor] = useState<Tool | null>(null);
 
   useEffect(() => {
     carriedNotice = null; // shown once (cleared here, not in the initialiser, which StrictMode runs twice)
@@ -617,132 +653,82 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
   const preview = drag?.kind === "shape" && isShape(tool) ? shapePoints(tool, drag.a, drag.b) : null;
   const usesStyle = tool === "area" || tool === "road";
 
+  const usesKind = isShape(tool) || tool === "area" || tool === "eraser" || tool === "trace";
+  const errorCount = problemList.filter((p) => p.severity === "error").length;
+  const warningCount = problemList.length - errorCount;
+  const hintFaded = hintDoneFor === tool && draft.length === 0 && calPoints.length === 0;
+  const lockedFile = readOnly ? "pointer-events-none opacity-40" : "";
+
   const toolButton = (t: Tool) => (
     <button
       key={t}
       type="button"
-      className={`flex h-8 w-full items-center justify-between rounded-md px-2.5 text-sm font-medium transition-colors ${tool === t ? "bg-accent text-accent-fg" : "text-fg hover:bg-sunken"} disabled:opacity-45`}
+      className={`flex h-9 w-9 shrink-0 items-center gap-2.5 rounded-md px-[9px] text-sm transition-colors duration-150 lg:w-full 2xl:px-2.5 ${tool === t ? "bg-accent-soft text-accent shadow-[inset_0_0_0_1px_rgb(34_211_238/0.35)]" : "text-muted hover:bg-raised hover:text-fg"} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40`}
+      aria-label={E.tool[t]}
+      title={E.toolTip(E.tool[t] as string, E.shortcut[t] as string)}
       aria-pressed={tool === t}
       aria-keyshortcuts={E.shortcut[t]}
       disabled={readOnly && t !== "select"}
       onClick={() => chooseTool(t)}
     >
-      {E.tool[t]}
-      <kbd aria-hidden="true" className={`font-mono text-[10px] ${tool === t ? "text-accent-fg/70" : "text-subtle"}`}>
+      <EditorIcon name={t} className="shrink-0" />
+      <span aria-hidden="true" className="hidden flex-1 truncate text-left 2xl:inline">
+        {E.tool[t]}
+      </span>
+      <kbd aria-hidden="true" className="hidden font-mono text-[10px] text-subtle 2xl:inline">
         {E.shortcut[t]}
       </kbd>
     </button>
   );
-  const group = (title: string, children: ReactNode) => (
-    <div className="flex flex-col gap-0.5">
-      <p className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-subtle uppercase">{title}</p>
-      {children}
-    </div>
-  );
-  const segmented = <T extends string>(label: string, options: readonly T[], value: T, set: (v: T) => void, text: Record<string, string>) => (
-    <div role="group" aria-label={label} className="flex flex-col gap-1">
-      <p className="px-0.5 text-[11px] font-medium tracking-wide text-subtle uppercase">{label}</p>
-      <div className="grid gap-0.5 rounded-md bg-sunken p-0.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+  const divider = (key: string) => <span key={key} className="mx-1 h-6 w-px shrink-0 bg-line lg:mx-0 lg:my-1.5 lg:h-px lg:w-full" aria-hidden="true" />;
+  const choice = <T extends string>(label: string, options: readonly T[], value: T, set: (v: T) => void, text: Record<string, string>) => (
+    <div role="group" aria-label={label} className="flex items-center gap-2">
+      <span className="eyebrow hidden xl:inline">{label}</span>
+      <div className={segmented}>
         {options.map((o) => (
-          <button key={o} type="button" aria-pressed={value === o} disabled={readOnly} onClick={() => set(o)} className={`h-7 rounded text-xs font-medium ${value === o ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`}>
+          <button key={o} type="button" aria-pressed={value === o} disabled={readOnly} onClick={() => set(o)} className={`${segment} ${value === o ? segmentOn : ""}`}>
             {text[o]}
           </button>
         ))}
       </div>
     </div>
   );
+  const slider = (label: string, value: number, shown: string, min: number, max: number, step: number, set: (v: number) => void) => (
+    <label className="flex items-center gap-2 text-xs text-muted">
+      <span className="eyebrow">{label}</span>
+      <input type="range" className="w-24" min={min} max={max} step={step} value={value} onChange={(e) => set(Number(e.target.value))} />
+      <span className={`${num} w-10 text-fg`}>{shown}</span>
+    </label>
+  );
+  const railSection = "flex flex-col gap-2 border-b border-line px-3 py-3";
 
   return (
     <div className="flex h-full flex-col lg:flex-row" onKeyDown={onKeyDown}>
-      {/* Left: venue and tools. */}
-      <aside className="flex shrink-0 flex-col gap-4 overflow-y-auto border-line bg-surface p-3 scroll-thin lg:w-56 lg:border-r">
-        <h2 className="sr-only">{E.heading}</h2>
-        <div className="flex flex-col gap-2">
-          <label className={labelText}>
-            {E.name}
-            <input aria-label={E.name} className={input} value={venue.name} disabled={readOnly} onChange={(e) => edit({ ...venue, name: e.target.value }, "rename:venue")} />
-          </label>
-          {!shared && (
-            <select
-              aria-label={E.startFrom}
-              className={`${select} text-xs`}
-              value=""
-              onChange={(e) => {
-                const id = e.target.value;
-                if (id === "__blank") open({ kind: "local", venue: blankVenue(newVenueId(), E.newName) });
-                const k = known.find((v) => v.id === id);
-                if (k) open({ kind: "local", venue: k.user ? k.venue : { ...k.venue, id: newVenueId(), name: `${k.venue.name}${E.copySuffix}` } });
-              }}
-            >
-              <option value="">{E.editing(venue.name)}</option>
-              <option value="__blank">{E.blank}</option>
-              {others.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.user ? v.title : E.copyOf(v.title)}
-                </option>
-              ))}
-            </select>
-          )}
-          {readOnly && <p className="text-xs text-bad">{E.readOnly}</p>}
-        </div>
-
-        {segmented(E.drawAs, AREA_KINDS, kind, setKind, E.kinds3)}
-        {segmented(E.style, ["points", "paint"] as const, style, setStyle, E.styles)}
-        {paintsArea && (
-          <label className={`${labelText} -mt-2 px-0.5`}>
-            {E.brush}: {brush} m
-            <input type="range" min={1} max={30} step={0.5} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
-          </label>
-        )}
-        {tool === "road" && (
-          <label className={`${labelText} -mt-2 px-0.5`}>
-            {E.roadLanes}: {roadLanes}
-            <input type="range" min={1} max={4} value={roadLanes} onChange={(e) => setRoadLanes(Number(e.target.value))} />
-          </label>
-        )}
-
-        <div role="toolbar" aria-label={E.groups.shapes} className="flex flex-col gap-3">
-          {toolButton("select")}
-          {group(E.groups.draw, (["area", "eraser"] as const).map(toolButton))}
-          {group(E.groups.shapes, SHAPE_TOOLS.map(toolButton))}
-          {group(E.groups.points, (["source", "gate"] as const).map(toolButton))}
-          {group(E.groups.cars, toolButton("road"))}
-          {group(
-            E.groups.map,
-            <>
-              <label className={`${btnPrimary} w-full cursor-pointer ${readOnly ? "pointer-events-none opacity-45" : ""}`} title={E.osmHint}>
-                {E.osmImport}
-                <input type="file" accept=".osm,.xml,application/xml,text/xml" className="sr-only" aria-label={E.osmImport} disabled={readOnly} onChange={(e) => void pickOsm(e.target.files?.[0])} />
-              </label>
-              <label className={`${btn} w-full cursor-pointer ${readOnly ? "pointer-events-none opacity-45" : ""}`} title={E.importHint}>
-                {E.importImage}
-                <input type="file" accept="image/png,image/jpeg" className="sr-only" aria-label={E.importImage} disabled={readOnly} onChange={(e) => void pickImage(e.target.files?.[0])} />
-              </label>
-              {toolButton("calibrate")}
-              <button type="button" className={`${btn} w-full`} disabled={readOnly || !image} onClick={runDetection} title={E.detectHint}>
+      {/* Left: the tool palette (icons; names and shortcuts in tooltips, spelled out on wide screens). */}
+      <aside role="toolbar" aria-label={E.tools} aria-orientation="vertical" className="flex shrink-0 flex-row flex-wrap items-center gap-0.5 overflow-y-auto border-b border-line bg-surface p-1.5 scroll-thin lg:w-[52px] lg:flex-col lg:flex-nowrap lg:items-stretch lg:border-r lg:border-b-0 2xl:w-44">
+        {toolButton("select")}
+        {divider("d1")}
+        {(["area", "eraser"] as const).map(toolButton)}
+        {divider("d2")}
+        {SHAPE_TOOLS.map(toolButton)}
+        {divider("d3")}
+        {(["source", "gate"] as const).map(toolButton)}
+        {divider("d4")}
+        {toolButton("road")}
+        {image && (
+          <>
+            {divider("d5")}
+            <span className="eyebrow hidden px-2.5 pt-1 pb-0.5 2xl:block">{E.imageTools}</span>
+            {toolButton("calibrate")}
+            {toolButton("trace")}
+            <button type="button" className={`flex h-9 w-9 shrink-0 items-center gap-2.5 rounded-md px-[9px] text-sm text-muted transition-colors duration-150 hover:bg-raised hover:text-fg lg:w-full 2xl:px-2.5 disabled:opacity-40`} disabled={readOnly} onClick={runDetection} aria-label={E.detect} title={E.detectHint}>
+              <EditorIcon name="detect" className="shrink-0" />
+              <span aria-hidden="true" className="hidden flex-1 truncate text-left 2xl:inline">
                 {E.detect}
-              </button>
-              {toolButton("trace")}
-              {tool === "trace" && (
-                <label className={`${labelText} px-2.5 pt-1`}>
-                  {E.tolerance}
-                  <input type="range" min={4} max={90} value={tolerance} onChange={(e) => setTolerance(Number(e.target.value))} />
-                </label>
-              )}
-              {image && (
-                <div className="flex items-end gap-2 px-2.5 pt-1">
-                  <label className={`${labelText} flex-1`}>
-                    {E.imageOpacity}
-                    <input type="range" min={0.1} max={1} step={0.05} value={imageAlpha} onChange={(e) => setImageAlpha(Number(e.target.value))} />
-                  </label>
-                  <button type="button" className={btnSmall} onClick={removeImage} disabled={readOnly}>
-                    {E.removeImage}
-                  </button>
-                </div>
-              )}
-            </>,
-          )}
-        </div>
+              </span>
+            </button>
+          </>
+        )}
       </aside>
 
       {/* Centre: the drawing. */}
@@ -756,7 +742,10 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           preserveAspectRatio="xMidYMid meet"
           tabIndex={0}
-          onPointerDown={onPointerDown}
+          onPointerDown={(e) => {
+            setHintDoneFor(tool);
+            onPointerDown(e);
+          }}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerLeave={() => setHover(null)}
@@ -766,8 +755,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
         >
           <defs>
             <pattern id="obstacle-hatch" patternUnits="userSpaceOnUse" width={stroke * 8} height={stroke * 8} patternTransform="rotate(45)">
-              <rect width={stroke * 8} height={stroke * 8} className="fill-[#e2e8f0] dark:fill-[#334155]" />
-              <line x1="0" y1="0" x2="0" y2={stroke * 8} className="stroke-[#64748b] dark:stroke-[#94a3b8]" strokeWidth={stroke * 2.2} />
+              <rect width={stroke * 8} height={stroke * 8} fill={C.obstacleFill} />
+              <line x1="0" y1="0" x2="0" y2={stroke * 8} stroke={C.obstacleHatch} strokeWidth={stroke * 2.2} />
             </pattern>
           </defs>
           {show("image") && image && venue.background && <image href={image.url} x={venue.background.origin.x} y={venue.background.origin.y} width={image.w * venue.background.metresPerPixel} height={image.h * venue.background.metresPerPixel} opacity={imageAlpha} preserveAspectRatio="none" />}
@@ -775,37 +764,37 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
           {/* Roads under everything people use. */}
           {show("roads") && (venue.roads ?? []).map((r) => (
             <g key={r.id}>
-              <path d={linePath(r.points)} fill="none" stroke="#111827" strokeWidth={r.laneCount * LANE_WIDTH * (r.direction === "twoWay" ? 2 : 1) + stroke * 3} strokeLinecap="round" strokeLinejoin="round" opacity={0.9} />
-              <path d={linePath(r.points)} fill="none" stroke="#4b5563" strokeWidth={r.laneCount * LANE_WIDTH * (r.direction === "twoWay" ? 2 : 1)} strokeLinecap="round" strokeLinejoin="round" />
-              {r.direction === "twoWay" && <path d={linePath(r.points)} fill="none" stroke="#f8fafc" strokeWidth={stroke * 1.2} strokeDasharray={`${stroke * 8} ${stroke * 6}`} opacity={0.9} />}
-              {selected === r.id && <path d={linePath(r.points)} fill="none" stroke="#f59e0b" strokeWidth={stroke * 2.5} />}
+              <path d={linePath(r.points)} fill="none" stroke={C.roadEdge} strokeWidth={r.laneCount * LANE_WIDTH * (r.direction === "twoWay" ? 2 : 1) + stroke * 3} strokeLinecap="round" strokeLinejoin="round" opacity={0.9} />
+              <path d={linePath(r.points)} fill="none" stroke={C.road} strokeWidth={r.laneCount * LANE_WIDTH * (r.direction === "twoWay" ? 2 : 1)} strokeLinecap="round" strokeLinejoin="round" />
+              {r.direction === "twoWay" && <path d={linePath(r.points)} fill="none" stroke={C.roadMark} strokeWidth={stroke * 1.2} strokeDasharray={`${stroke * 8} ${stroke * 6}`} opacity={0.8} />}
+              {selected === r.id && <path d={linePath(r.points)} fill="none" stroke={C.select} strokeWidth={stroke * 2.5} />}
             </g>
           ))}
-          {/* Walkable: teal; destinations: green; obstacles: grey hatching. Strong outlines, so each shape stands out over a map image. */}
+          {/* Walkable: teal; destinations: green; obstacles: hatching. Strong outlines, so each shape stands out over a map image. */}
           {show("walkable") &&
             venue.walkableAreas.map((w) => (
-              <path key={w.id} d={polyPath(w.polygon)} fillRule="evenodd" className="fill-[#99f6e4] stroke-[#0d9488] dark:fill-[#115e59]" fillOpacity={image && show("image") ? 0.45 : 0.85} strokeWidth={stroke * 2} strokeLinejoin="round" />
+              <path key={w.id} d={polyPath(w.polygon)} fillRule="evenodd" fill={C.walkable} stroke={C.walkableEdge} fillOpacity={image && show("image") ? 0.45 : 0.85} strokeWidth={stroke * 2} strokeLinejoin="round" />
             ))}
           {show("destinations") &&
             venue.destinations.map((d) => (
-              <path key={d.id} d={polyPath(d.area)} fillRule="evenodd" className="fill-[#86efac] stroke-[#15803d] dark:fill-[#14532d]" fillOpacity={image && show("image") ? 0.6 : 0.9} strokeWidth={stroke * 2} />
+              <path key={d.id} d={polyPath(d.area)} fillRule="evenodd" fill={C.destination} stroke={C.destinationEdge} fillOpacity={image && show("image") ? 0.6 : 0.9} strokeWidth={stroke * 2} />
             ))}
           {show("obstacles") &&
             venue.obstacles.map((o) => (
-              <path key={o.id} d={polyPath(o.polygon)} fillRule="evenodd" fill="url(#obstacle-hatch)" className="stroke-[#334155] dark:stroke-[#cbd5e1]" fillOpacity={image && show("image") ? 0.8 : 1} strokeWidth={stroke * 1.6} />
+              <path key={o.id} d={polyPath(o.polygon)} fillRule="evenodd" fill="url(#obstacle-hatch)" stroke={C.obstacleEdge} fillOpacity={image && show("image") ? 0.8 : 1} strokeWidth={stroke * 1.6} />
             ))}
           {/* Car parks: outline, aisles, stalls, barriers (green entry, red exit), car sources. */}
           {show("parking") &&
             (venue.parkingLots ?? []).map((l) => (
               <g key={l.id}>
-                <path d={polyPath(l.outline)} fill="#fde68a" fillOpacity={0.55} stroke={selected === l.id ? "#f59e0b" : "#b45309"} strokeWidth={stroke * (selected === l.id ? 3.5 : 1.8)} strokeDasharray={selected === l.id ? undefined : `${stroke * 6} ${stroke * 3}`} />
+                <path d={polyPath(l.outline)} fill={C.lot} fillOpacity={0.16} stroke={selected === l.id ? C.select : C.lotEdge} strokeWidth={stroke * (selected === l.id ? 3.5 : 1.8)} strokeDasharray={selected === l.id ? undefined : `${stroke * 6} ${stroke * 3}`} />
                 {l.aisles.map((a, k) => (
-                  <path key={k} d={linePath(a.points)} fill="none" stroke="#9ca3af" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.85} />
+                  <path key={k} d={linePath(a.points)} fill="none" stroke={C.aisle} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" opacity={0.85} />
                 ))}
-                {(l.stallRows ?? []).flatMap((r, k) => stallRects(r).map((q, j) => <polygon key={`${k}-${j}`} points={pts(q)} fill="#fffbeb" stroke="#92400e" strokeWidth={stroke * 0.6} />))}
-                <circle cx={l.walkingExit.x} cy={l.walkingExit.y} r={stroke * 5} fill="#0d9488" stroke="#fff" strokeWidth={stroke} />
+                {(l.stallRows ?? []).flatMap((r, k) => stallRects(r).map((q, j) => <polygon key={`${k}-${j}`} points={pts(q)} fill={C.stall} stroke={C.stallEdge} strokeWidth={stroke * 0.6} />))}
+                <circle cx={l.walkingExit.x} cy={l.walkingExit.y} r={stroke * 5} fill={C.walkableEdge} stroke={C.ink} strokeWidth={stroke} />
                 {l.payStation && l.paymentMode === "payStation" && (
-                  <line x1={l.payStation.line.a.x} y1={l.payStation.line.a.y} x2={l.payStation.line.b.x} y2={l.payStation.line.b.y} stroke="#7c3aed" strokeWidth={stroke * 4} strokeLinecap="round">
+                  <line x1={l.payStation.line.a.x} y1={l.payStation.line.a.y} x2={l.payStation.line.b.x} y2={l.payStation.line.b.y} stroke={C.payStation} strokeWidth={stroke * 4} strokeLinecap="round">
                     <title>{l.payStation.name}</title>
                   </line>
                 )}
@@ -813,15 +802,15 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
             ))}
           {show("parking") &&
             (venue.vehicleBarriers ?? []).map((b) => (
-              <rect key={b.id} x={b.position.x - 2} y={b.position.y - 2} width={4} height={4} rx={0.8} fill={b.kind === "entry" ? "#16a34a" : "#dc2626"} stroke="#fff" strokeWidth={stroke}>
+              <rect key={b.id} x={b.position.x - 2} y={b.position.y - 2} width={4} height={4} rx={0.8} fill={b.kind === "entry" ? C.entry : C.exit} stroke={C.ink} strokeWidth={stroke}>
                 <title>{b.name}</title>
               </rect>
             ))}
           {show("parking") &&
             (venue.vehicleSources ?? []).map((v) => (
               <g key={v.id}>
-                <circle cx={v.position.x} cy={v.position.y} r={stroke * 9} fill="#f59e0b" opacity={0.25} />
-                <circle cx={v.position.x} cy={v.position.y} r={stroke * 4} fill="#d97706">
+                <circle cx={v.position.x} cy={v.position.y} r={stroke * 9} fill={C.carSource} opacity={0.25} />
+                <circle cx={v.position.x} cy={v.position.y} r={stroke * 4} fill={C.carSource}>
                   <title>{v.name}</title>
                 </circle>
               </g>
@@ -830,24 +819,24 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
             [...venue.walkableAreas.map((e) => ({ id: e.id, name: e.name ?? e.id, ring: e.polygon.outer })), ...venue.obstacles.map((e) => ({ id: e.id, name: e.name ?? e.id, ring: e.polygon.outer })), ...venue.destinations.map((e) => ({ id: e.id, name: e.name, ring: e.area.outer }))].map((e) => {
               const c = centroidOf(e.ring);
               return (
-                <text key={`name-${e.id}`} x={c.x} y={c.y} fontSize={stroke * 11} textAnchor="middle" dominantBaseline="middle" className="fill-[#0f172a] stroke-white dark:fill-white dark:stroke-black" strokeWidth={stroke * 2.5} paintOrder="stroke" pointerEvents="none">
+                <text key={`name-${e.id}`} x={c.x} y={c.y} fontSize={stroke * 11} textAnchor="middle" dominantBaseline="middle" fill={C.label} stroke={C.ink} strokeWidth={stroke * 2.5} paintOrder="stroke" pointerEvents="none">
                   {e.name}
                 </text>
               );
             })}
           {[...venue.screeningStages, ...venue.gateGroups].map((g) => (
             <g key={g.id}>
-              <line x1={g.line.a.x} y1={g.line.a.y} x2={g.line.b.x} y2={g.line.b.y} className="stroke-[#2b2f36] dark:stroke-[#cbd5e1]" strokeWidth={stroke * 2.5} strokeLinecap="round" />
+              <line x1={g.line.a.x} y1={g.line.a.y} x2={g.line.b.x} y2={g.line.b.y} stroke={C.gate} strokeWidth={stroke * 2.5} strokeLinecap="round" />
               {Array.from({ length: g.laneCount }, (_, k) => {
                 const t = (k + 0.5) / g.laneCount;
-                return <circle key={k} cx={g.line.a.x + (g.line.b.x - g.line.a.x) * t} cy={g.line.a.y + (g.line.b.y - g.line.a.y) * t} r={stroke * 2.2} fill="#15803d" />;
+                return <circle key={k} cx={g.line.a.x + (g.line.b.x - g.line.a.x) * t} cy={g.line.a.y + (g.line.b.y - g.line.a.y) * t} r={stroke * 2.2} fill={C.lane} />;
               })}
             </g>
           ))}
           {venue.sources.map((s) => (
             <g key={s.id}>
-              <circle cx={s.position.x} cy={s.position.y} r={stroke * 9} fill="#2563eb" opacity={0.15} />
-              <circle cx={s.position.x} cy={s.position.y} r={stroke * 3.5} fill="#2563eb" />
+              <circle cx={s.position.x} cy={s.position.y} r={stroke * 9} fill={C.source} opacity={0.18} />
+              <circle cx={s.position.x} cy={s.position.y} r={stroke * 3.5} fill={C.source} />
             </g>
           ))}
           {/* Problems: the shape outlined (red for errors, amber for warnings) and a numbered marker, like the list. */}
@@ -856,7 +845,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
               if (!p.elementId) return null;
               const a = anchors.get(p.elementId);
               const poly = polygonOf(venue, p.elementId);
-              const color = p.severity === "error" ? "#dc2626" : "#d97706";
+              const color = p.severity === "error" ? C.error : C.warning;
               return (
                 <g key={`problem-${k}`} className="cursor-pointer" onPointerDown={(ev) => {
                   ev.stopPropagation();
@@ -865,8 +854,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                   {poly && <polygon points={pts(poly.ring)} fill={color} fillOpacity={0.12} stroke={color} strokeWidth={stroke * 2.5} strokeDasharray={`${stroke * 6} ${stroke * 3}`} />}
                   {a && (
                     <>
-                      <circle cx={a.x} cy={a.y} r={stroke * 7} fill={color} stroke="#fff" strokeWidth={stroke * 1.5} />
-                      <text x={a.x} y={a.y} fontSize={stroke * 8} fontWeight={700} textAnchor="middle" dominantBaseline="central" fill="#fff" pointerEvents="none">
+                      <circle cx={a.x} cy={a.y} r={stroke * 7} fill={color} stroke={C.ink} strokeWidth={stroke * 1.5} />
+                      <text x={a.x} y={a.y} fontSize={stroke * 8} fontWeight={700} textAnchor="middle" dominantBaseline="central" fill={C.ink} pointerEvents="none">
                         {k + 1}
                       </text>
                     </>
@@ -874,74 +863,128 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 </g>
               );
             })}
-          {polySel && <polygon points={pts(polySel.ring)} fill="none" stroke="#f59e0b" strokeWidth={stroke * 2.5} />}
-          {gateSel && <line x1={gateSel.line.a.x} y1={gateSel.line.a.y} x2={gateSel.line.b.x} y2={gateSel.line.b.y} stroke="#f59e0b" strokeWidth={stroke * 5} strokeLinecap="round" opacity={0.6} />}
-          {preview && <polygon points={pts(preview)} className={KIND_FILL[kind]} stroke="#f59e0b" strokeWidth={stroke * 2} strokeDasharray={`${stroke * 5} ${stroke * 3}`} opacity={0.85} />}
-          {drag?.kind === "gate" && <line x1={drag.a.x} y1={drag.a.y} x2={drag.b.x} y2={drag.b.y} stroke="#f59e0b" strokeWidth={stroke * 2.5} strokeDasharray={`${stroke * 5} ${stroke * 3}`} />}
+          {polySel && <polygon points={pts(polySel.ring)} fill="none" stroke={C.select} strokeWidth={stroke * 2.5} />}
+          {gateSel && <line x1={gateSel.line.a.x} y1={gateSel.line.a.y} x2={gateSel.line.b.x} y2={gateSel.line.b.y} stroke={C.select} strokeWidth={stroke * 5} strokeLinecap="round" opacity={0.6} />}
+          {preview && <polygon points={pts(preview)} fill={KIND_FILL[kind]} stroke={C.select} strokeWidth={stroke * 2} strokeDasharray={`${stroke * 5} ${stroke * 3}`} opacity={0.85} />}
+          {drag?.kind === "gate" && <line x1={drag.a.x} y1={drag.a.y} x2={drag.b.x} y2={drag.b.y} stroke={C.select} strokeWidth={stroke * 2.5} strokeDasharray={`${stroke * 5} ${stroke * 3}`} />}
           {drag?.kind === "stroke" &&
             (tool === "road" ? (
-              <path d={linePath(drag.path)} fill="none" stroke="#6b7280" strokeWidth={roadLanes * LANE_WIDTH * 2} strokeLinecap="round" strokeLinejoin="round" opacity={0.75} />
+              <path d={linePath(drag.path)} fill="none" stroke={C.road} strokeWidth={roadLanes * LANE_WIDTH * 2} strokeLinecap="round" strokeLinejoin="round" opacity={0.75} />
             ) : (
-              <path d={linePath(drag.path)} fill="none" stroke={tool === "eraser" ? "#ef4444" : "#f59e0b"} strokeWidth={brush} strokeLinecap="round" strokeLinejoin="round" opacity={0.45} />
+              <path d={linePath(drag.path)} fill="none" stroke={tool === "eraser" ? C.error : C.select} strokeWidth={brush} strokeLinecap="round" strokeLinejoin="round" opacity={0.4} />
             ))}
           {draft.length > 0 &&
             (tool === "road" ? (
-              <path d={linePath(hover ? [...draft, hover] : draft)} fill="none" stroke="#6b7280" strokeWidth={roadLanes * LANE_WIDTH * 2} strokeLinecap="round" strokeLinejoin="round" opacity={0.6} />
+              <path d={linePath(hover ? [...draft, hover] : draft)} fill="none" stroke={C.road} strokeWidth={roadLanes * LANE_WIDTH * 2} strokeLinecap="round" strokeLinejoin="round" opacity={0.6} />
             ) : (
-              <polyline points={pts(hover ? [...draft, hover] : draft)} fill="none" stroke="#f59e0b" strokeWidth={stroke * 2} strokeDasharray={`${stroke * 5} ${stroke * 3}`} />
+              <polyline points={pts(hover ? [...draft, hover] : draft)} fill="none" stroke={C.select} strokeWidth={stroke * 2} strokeDasharray={`${stroke * 5} ${stroke * 3}`} />
             ))}
           {draft.map((p, k) => (
-            <circle key={k} cx={p.x} cy={p.y} r={stroke * 3} fill="#f59e0b" />
+            <circle key={k} cx={p.x} cy={p.y} r={stroke * 3} fill={C.select} />
           ))}
           {calPoints.map((p, k) => (
-            <circle key={k} cx={p.x} cy={p.y} r={stroke * 4} fill="none" stroke="#dc2626" strokeWidth={stroke * 2} />
+            <circle key={k} cx={p.x} cy={p.y} r={stroke * 4} fill="none" stroke={C.calibrate} strokeWidth={stroke * 2} />
           ))}
-          {calPoints.length === 2 && <line x1={calPoints[0]?.x} y1={calPoints[0]?.y} x2={calPoints[1]?.x} y2={calPoints[1]?.y} stroke="#dc2626" strokeWidth={stroke * 1.5} />}
-          {paintsArea && hover && <circle cx={hover.x} cy={hover.y} r={brush / 2} fill="none" stroke={tool === "eraser" ? "#ef4444" : "#f59e0b"} strokeWidth={stroke * 1.5} />}
+          {calPoints.length === 2 && <line x1={calPoints[0]?.x} y1={calPoints[0]?.y} x2={calPoints[1]?.x} y2={calPoints[1]?.y} stroke={C.calibrate} strokeWidth={stroke * 1.5} />}
+          {paintsArea && hover && <circle cx={hover.x} cy={hover.y} r={brush / 2} fill="none" stroke={tool === "eraser" ? C.error : C.select} strokeWidth={stroke * 1.5} />}
           {tool === "select" &&
             !readOnly &&
             handles(venue)
               .filter((h) => (h.handle.kind !== "vertex" && h.handle.kind !== "roadPoint") || h.handle.id === selected)
-              .map((h, k) => <rect key={k} x={h.point.x - stroke * 3} y={h.point.y - stroke * 3} width={stroke * 6} height={stroke * 6} fill="#fff" stroke="#334155" strokeWidth={stroke} />)}
+              .map((h, k) => <rect key={k} x={h.point.x - stroke * 3} y={h.point.y - stroke * 3} width={stroke * 6} height={stroke * 6} fill={C.ink} stroke={C.select} strokeWidth={stroke} />)}
         </svg>
 
-        {/* Top: history, view and the tool's hint. */}
+        {/* Top left: history, view, layers, 3D, import. */}
         <div className={`${overlay} absolute top-3 left-3 flex items-center gap-0.5 p-1`}>
-          <button type="button" className={btnGhost} disabled={!canUndo(history) || readOnly} onClick={() => setHistory(undo)} aria-keyshortcuts="Control+Z">
-            {E.undo}
+          <button type="button" className={btnIcon} disabled={!canUndo(history) || readOnly} onClick={() => setHistory(undo)} aria-keyshortcuts="Control+Z" aria-label={E.undo} title={`${E.undo} (Ctrl+Z)`}>
+            <EditorIcon name="undo" width={16} height={16} />
           </button>
-          <button type="button" className={btnGhost} disabled={!canRedo(history) || readOnly} onClick={() => setHistory(redo)} aria-keyshortcuts="Control+Y">
-            {E.redo}
+          <button type="button" className={btnIcon} disabled={!canRedo(history) || readOnly} onClick={() => setHistory(redo)} aria-keyshortcuts="Control+Y" aria-label={E.redo} title={`${E.redo} (Ctrl+Y)`}>
+            <EditorIcon name="redo" width={16} height={16} />
           </button>
           <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
-          <button type="button" className={btnGhost} onClick={() => zoom(0.8)} aria-label={E.zoomIn}>
-            +
+          <button type="button" className={btnIcon} onClick={() => zoom(0.8)} aria-label={E.zoomIn} title={E.zoomIn}>
+            <EditorIcon name="plus" width={16} height={16} />
           </button>
-          <button type="button" className={btnGhost} onClick={() => zoom(1.25)} aria-label={E.zoomOut}>
-            −
+          <button type="button" className={btnIcon} onClick={() => zoom(1.25)} aria-label={E.zoomOut} title={E.zoomOut}>
+            <EditorIcon name="minus" width={16} height={16} />
           </button>
-          <button type="button" className={btnGhost} onClick={() => setView(bounds(venue))}>
-            {E.fit}
+          <button type="button" className={btnIcon} onClick={() => setView(bounds(venue))} aria-label={E.fit} title={E.fit}>
+            <IconFit />
           </button>
           <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
           <details className="relative">
-            <summary className={`${btnGhost} cursor-pointer list-none`}>{E.layers}</summary>
-            <div className={`${overlay} absolute top-10 left-0 z-10 flex w-56 flex-col gap-1 p-3 text-xs`}>
+            <summary className={`${btnIcon} cursor-pointer`} title={E.layers}>
+              <IconLayers />
+              <span className="sr-only">{E.layers}</span>
+            </summary>
+            <div className={`${overlay} absolute top-10 left-0 z-10 flex w-56 flex-col gap-1.5 p-3 text-xs`}>
+              <p className="eyebrow mb-0.5">{E.layers}</p>
               {LAYERS.map((l) => (
-                <label key={l} className="flex items-center gap-2">
+                <label key={l} className="flex items-center gap-2 text-muted hover:text-fg">
                   <input type="checkbox" checked={layers[l]} onChange={(e) => setLayers((cur) => ({ ...cur, [l]: e.target.checked }))} />
                   <span className={`inline-block size-3 shrink-0 rounded-sm border ${LAYER_SWATCH[l]}`} aria-hidden="true" />
                   {E.layerNames[l]}
                 </label>
               ))}
+              {image && (
+                <div className="mt-1.5 flex flex-col gap-2 border-t border-line pt-2.5">
+                  <label className="flex items-center gap-2 text-muted">
+                    <span className="eyebrow">{E.imageOpacity}</span>
+                    <input type="range" className="min-w-0 flex-1" min={0.1} max={1} step={0.05} value={imageAlpha} onChange={(e) => setImageAlpha(Number(e.target.value))} />
+                  </label>
+                  <button type="button" className={`${btnSmall} self-start`} onClick={removeImage} disabled={readOnly}>
+                    {E.removeImage}
+                  </button>
+                </div>
+              )}
             </div>
           </details>
-          <button type="button" className={btnGhost} onClick={() => setPreview3d(true)} title={E.preview3d.hint}>
-            {E.preview3d.open}
+          <button type="button" className={`${btnGhost} h-8 gap-1 px-2 text-xs`} onClick={() => setPreview3d(true)} aria-label={E.preview3d.open} title={E.preview3d.hint}>
+            <EditorIcon name="cube" width={16} height={16} />
+            3D
           </button>
+          <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+          <details className={`relative ${lockedFile}`}>
+            <summary className={`${btnGhost} h-8 cursor-pointer gap-1 px-2 text-xs`}>
+              <EditorIcon name="upload" width={16} height={16} />
+              {E.importMenu}
+            </summary>
+            <div className={`${overlay} absolute top-10 left-0 z-10 flex w-64 flex-col p-1`}>
+              <button type="button" className="flex flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-left hover:bg-accent-soft" title={E.osmHint} onClick={(e) => {
+                e.currentTarget.closest("details")?.removeAttribute("open");
+                osmRef.current?.click();
+              }}>
+                <span className="text-sm text-fg">{E.osmImport}</span>
+                <span className="text-[11px] text-subtle">.osm · {E.osmShort}</span>
+              </button>
+              <button type="button" className="flex flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-left hover:bg-accent-soft" title={E.importHint} onClick={(e) => {
+                e.currentTarget.closest("details")?.removeAttribute("open");
+                imageRef.current?.click();
+              }}>
+                <span className="text-sm text-fg">{E.importImage}</span>
+                <span className="text-[11px] text-subtle">PNG · JPEG · {E.imageShort}</span>
+              </button>
+            </div>
+          </details>
+          <input ref={osmRef} type="file" accept=".osm,.xml,application/xml,text/xml" className="hidden" aria-label={E.osmImport} disabled={readOnly} onChange={(e) => void pickOsm(e.target.files?.[0])} />
+          <input ref={imageRef} type="file" accept="image/png,image/jpeg" className="hidden" aria-label={E.importImage} disabled={readOnly} onChange={(e) => void pickImage(e.target.files?.[0])} />
         </div>
         {preview3d && <Venue3DPreview venue={venue} onClose={closePreview3d} />}
-        <p className={`${overlay} pointer-events-none absolute top-3 right-3 max-w-[22rem] px-3 py-1.5 text-xs text-muted`} aria-live="polite">
+
+        {/* Top right: the active tool's options (only while drawing). */}
+        {tool !== "select" && tool !== "calibrate" && tool !== "fix" && !readOnly && (usesKind || usesStyle) && (
+          <div className={`${overlay} absolute top-3 right-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-x-4 gap-y-2 px-2.5 py-1.5`}>
+            {usesKind && choice(E.drawAs, AREA_KINDS, kind, setKind, E.kinds3)}
+            {usesStyle && choice(E.style, ["points", "paint"] as const, style, setStyle, E.styles)}
+            {paintsArea && slider(E.brush, brush, `${brush} m`, 1, 30, 0.5, setBrush)}
+            {tool === "road" && slider(E.roadLanes, roadLanes, String(roadLanes), 1, 4, 1, setRoadLanes)}
+            {tool === "trace" && slider(E.tolerance, tolerance, String(tolerance), 4, 90, 1, setTolerance)}
+          </div>
+        )}
+
+        {/* Bottom centre: a one-line hint for the tool; it fades once the tool has been used. */}
+        <p className={`${overlay} pointer-events-none absolute bottom-3 left-1/2 max-w-[min(28rem,calc(100%-1.5rem))] -translate-x-1/2 truncate rounded-full px-3 py-1 text-xs text-muted transition-opacity duration-300 ${hintFaded ? "opacity-0" : "opacity-100"}`} aria-live="polite">
           {hint}
           {usesStyle && style === "points" && draft.length > 0 && ` (${draft.length})`}
         </p>
@@ -961,29 +1004,198 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
               {E.distance}
               <input aria-label={E.distance} className={`${input} w-24`} type="number" min={0} step="any" value={calDistance} onChange={(e) => setCalDistance(e.target.value)} />
             </label>
-            <button type="button" className={btnPrimary} disabled={calPoints.length !== 2} onClick={applyCalibration}>
+            <button type="button" className={btn} disabled={calPoints.length !== 2} onClick={applyCalibration}>
               {E.applyCalibration}
             </button>
           </div>
         )}
         {message && (
-          <p className={`${overlay} absolute right-3 bottom-3 max-w-sm px-3 py-2 text-sm ${message.ok ? "text-ok" : "text-bad"}`} role={message.ok ? "status" : "alert"}>
+          <p className={`${overlay} absolute right-3 bottom-12 max-w-sm px-3 py-2 text-sm ${message.ok ? "text-ok" : "text-bad"}`} role={message.ok ? "status" : "alert"}>
             {message.text}
           </p>
         )}
       </section>
 
-      {/* Right: detection, the selected element, checks and saving, all elements. */}
-      <aside className="flex shrink-0 flex-col gap-3 overflow-y-auto border-line bg-canvas p-3 scroll-thin lg:w-80 lg:border-l [&>*]:shrink-0">
+      {/* Right: the venue and saving, checks, the selected element, detection, all elements. */}
+      <aside className="flex shrink-0 flex-col overflow-y-auto border-line bg-surface/60 scroll-thin lg:w-76 lg:border-l [&>*]:shrink-0">
+        <section className={railSection} aria-labelledby="editor-venue">
+          <h2 id="editor-venue" className="sr-only">
+            {E.heading}
+          </h2>
+          <input aria-label={E.name} title={E.name} className={`${input} font-display font-semibold`} value={venue.name} disabled={readOnly} onChange={(e) => edit({ ...venue, name: e.target.value }, "rename:venue")} />
+          {!shared && (
+            <select
+              aria-label={E.startFrom}
+              className={`${select} text-xs text-muted`}
+              value=""
+              onChange={(e) => {
+                const id = e.target.value;
+                if (id === "__blank") open({ kind: "local", venue: blankVenue(newVenueId(), E.newName) });
+                const k = known.find((v) => v.id === id);
+                if (k) open({ kind: "local", venue: k.user ? k.venue : { ...k.venue, id: newVenueId(), name: `${k.venue.name}${E.copySuffix}` } });
+              }}
+            >
+              <option value="">{E.editing(venue.name)}</option>
+              <option value="__blank">{E.blank}</option>
+              {others.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.user ? v.title : E.copyOf(v.title)}
+                </option>
+              ))}
+            </select>
+          )}
+          {readOnly && (
+            <p className="flex items-center gap-1.5 text-xs text-warn">
+              {E.readOnly}
+              <InfoTip text={E.readOnlyHint} />
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" className={`${btnPrimary} flex-1`} disabled={readOnly || problems === null} onClick={() => void save()}>
+              {target.kind === "server" ? E.saveServer : E.save}
+            </button>
+            {target.kind === "local" && known.some((v) => v.user && v.id === venue.id) && (
+              <button
+                type="button"
+                className={btnDanger}
+                onClick={() => {
+                  deleteUserVenue(venue.id as string);
+                  if (venue.id) removeVenueImage(browserStore(), venue.id);
+                  open({ kind: "local", venue: blankVenue(newVenueId(), E.newName) });
+                }}
+              >
+                {E.deleteVenue}
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className={railSection} aria-labelledby="editor-problems">
+          <div className="flex items-center gap-2">
+            <h3 id="editor-problems" className="eyebrow">
+              {E.problems}
+            </h3>
+            {errorCount > 0 ? <span className={chipBad}>{E.toFix(errorCount)}</span> : warningCount > 0 ? <span className={chipWarn}>{E.warnings(warningCount)}</span> : null}
+          </div>
+          {problems === null ? (
+            <QueueLoader label={E.checking} dots={5} />
+          ) : problems.length === 0 ? (
+            <p className="flex items-center gap-1.5 text-sm text-ok">
+              <IconCheck width={14} height={14} />
+              {E.noProblems}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-0.5 text-xs" data-testid="venue-problems">
+              {problems.map((p, k) => (
+                <li key={k}>
+                  <button type="button" className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-muted hover:bg-raised hover:text-fg disabled:hover:bg-transparent" disabled={!p.elementId} onClick={() => focus(p.elementId)} title={p.message}>
+                    <span className={`grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold text-canvas ${p.severity === "error" ? "bg-bad" : "bg-warn"}`}>{k + 1}</span>
+                    <span className="min-w-0 flex-1 truncate">{p.message}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(fixCount("removeTiny") > 0 || fixCount("removeIsolated") > 0) && (
+            <div className="flex flex-wrap gap-1.5">
+              {fixCount("removeTiny") > 0 && (
+                <button type="button" className={btnSmall} disabled={readOnly} onClick={() => edit(applyFix(venue, problemList, "removeTiny"))}>
+                  {E.fixTiny(fixCount("removeTiny"))}
+                </button>
+              )}
+              {fixCount("removeIsolated") > 0 && (
+                <button type="button" className={btnSmall} disabled={readOnly} onClick={() => edit(applyFix(venue, problemList, "removeIsolated"))}>
+                  {E.fixIsolated(fixCount("removeIsolated"))}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {selRow && (
+          <section className={railSection} aria-labelledby="editor-selected">
+            <h3 id="editor-selected" className="eyebrow">
+              {E.selected} · {E.kinds[selRow.list]}
+            </h3>
+            <input aria-label={E.kinds[selRow.list]} className={input} value={selRow.name} disabled={readOnly} onChange={(e) => rename(selRow.list, selRow.id, e.target.value)} />
+            {polySel && (
+              <div role="group" aria-label={E.kindLabel} className={`${segmented} w-full`}>
+                {AREA_KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={polySel.kind === k}
+                    disabled={readOnly}
+                    onClick={() => {
+                      const r = changeKind(venue, selRow.id, k);
+                      edit(r.venue);
+                      setSelected(r.id);
+                    }}
+                    className={`${segment} flex-1 ${polySel.kind === k ? segmentOn : ""}`}
+                  >
+                    {E.kinds3[k]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {gateSel && (
+              <label className={labelText}>
+                {E.lanes}
+                <input className={`${input} w-20`} type="number" min={1} max={64} disabled={readOnly} value={gateSel.laneCount} onChange={(e) => setLanes(gateSel.id, e.target.value)} />
+              </label>
+            )}
+            {selRow.list === "parkingLots" && <CarParkPanel venue={venue} lotId={selRow.id} readOnly={readOnly} edit={edit} />}
+            {roadSel && (
+              <div className="flex flex-wrap items-end gap-3">
+                <label className={labelText}>
+                  {E.roadLanes}
+                  <input className={`${input} w-16`} type="number" min={1} max={4} disabled={readOnly} value={roadSel.laneCount} onChange={(e) => updateRoad(roadSel.id, { laneCount: Math.max(1, Math.min(4, Math.round(Number(e.target.value) || 1))) })} />
+                </label>
+                <label className="flex h-8 items-center gap-1.5 text-xs text-muted">
+                  <input type="checkbox" checked={roadSel.publicRoad ?? false} disabled={readOnly} onChange={(e) => updateRoad(roadSel.id, { publicRoad: e.target.checked })} />
+                  {E.publicRoad}
+                </label>
+              </div>
+            )}
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                className={btnSmall}
+                disabled={readOnly || !!roadSel || selRow.list === "parkingLots"}
+                onClick={() => {
+                  const r = duplicateElement(venue, selRow.id);
+                  if (r) {
+                    edit(r.venue);
+                    setSelected(r.id);
+                  }
+                }}
+              >
+                {E.duplicate}
+              </button>
+              <button
+                type="button"
+                className={`${btnSmall} hover:border-bad/60 hover:text-bad`}
+                disabled={readOnly}
+                onClick={() => {
+                  edit(deleteElement(venue, selRow.id));
+                  setSelected(null);
+                }}
+              >
+                {E.delete}
+              </button>
+            </div>
+          </section>
+        )}
+
         {detection && (
-          <section className={`${card} p-3.5`} aria-labelledby="editor-detect">
+          <section className={railSection} aria-labelledby="editor-detect">
             <div className="flex items-center gap-1.5">
-              <h3 id="editor-detect" className={cardTitle}>
+              <h3 id="editor-detect" className="eyebrow">
                 {E.detectHeading}
               </h3>
               <InfoTip text={E.detectIntro} />
             </div>
-            <ul className="mt-2 flex flex-col gap-1.5" data-testid="detected-colours">
+            <ul className="flex flex-col gap-1.5" data-testid="detected-colours">
               {detection.clusters.map((c) => (
                 <li key={c.index} className="flex items-center gap-2 text-xs">
                   <span className="size-5 shrink-0 rounded border border-line" style={{ background: `rgb(${c.rgb.join(",")})` }} aria-hidden="true" />
@@ -1000,203 +1212,61 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 </li>
               ))}
             </ul>
-            <label className="mt-2 flex items-center gap-2 text-xs text-muted">
+            <label className="flex items-center gap-2 text-xs text-muted">
               <input type="checkbox" checked={showDetection} onChange={(e) => setShowDetection(e.target.checked)} />
               {E.showDetection}
             </label>
-            <div className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3">
+            <div className="mt-1 flex flex-col gap-1.5 border-t border-line pt-2.5">
               <div className="flex items-center gap-1.5">
                 <p className="text-xs font-medium text-fg">{E.fixHeading}</p>
                 <InfoTip text={E.fixIntro} />
               </div>
-              <div role="group" aria-label={E.fixHeading} className="grid grid-cols-4 gap-0.5 rounded-md bg-sunken p-0.5">
+              <div role="group" aria-label={E.fixHeading} className={`${segmented} w-full`}>
                 {CLASSES.map((c) => (
-                  <button key={c} type="button" aria-pressed={fixClass === c} onClick={() => setFixClass(c)} className={`h-7 rounded text-[11px] font-medium ${fixClass === c ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`}>
+                  <button key={c} type="button" aria-pressed={fixClass === c} onClick={() => setFixClass(c)} className={`${segment} flex-1 px-1 text-[11px] ${fixClass === c ? segmentOn : ""}`}>
                     {E.classes[c]}
                   </button>
                 ))}
               </div>
-              <button type="button" className={tool === "fix" ? btnPrimary : btn} aria-pressed={tool === "fix"} onClick={() => chooseTool(tool === "fix" ? "select" : "fix")}>
+              <button type="button" className={`${btn} ${tool === "fix" ? "border-accent/60 text-accent" : ""}`} aria-pressed={tool === "fix"} onClick={() => chooseTool(tool === "fix" ? "select" : "fix")}>
                 {E.fixPaint}
               </button>
-              {tool === "fix" && (
-                <label className={labelText}>
-                  {E.brush}: {brush} m
-                  <input type="range" min={1} max={30} step={0.5} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
-                </label>
-              )}
+              {tool === "fix" && slider(E.brush, brush, `${brush} m`, 1, 30, 0.5, setBrush)}
               <p className="flex items-center gap-1.5 text-[11px] text-muted">
                 <span className="inline-block size-3 rounded-sm" style={{ background: "rgb(217 70 239)" }} aria-hidden="true" />
                 {E.cleanedKey}
               </p>
             </div>
-            <div className="mt-3 flex gap-2">
-              <button type="button" className={btnPrimary} onClick={applyDetected}>
+            <div className="mt-1 flex gap-2">
+              <button type="button" className={btn} onClick={applyDetected}>
                 {E.applyDetection}
               </button>
-              <button type="button" className={btn} onClick={() => setDetection(null)}>
+              <button type="button" className={btnGhost} onClick={() => setDetection(null)}>
                 {E.cancel}
               </button>
             </div>
           </section>
         )}
 
-        <section className={`${card} p-3.5`} aria-labelledby="editor-selected">
-          <h3 id="editor-selected" className={cardTitle}>
-            {E.selected}
-          </h3>
-          {!selRow ? (
-            <p className="mt-1 text-xs text-muted">{E.nothingSelected}</p>
-          ) : (
-            <div className="mt-2 flex flex-col gap-2">
-              <label className={labelText}>
-                {E.kinds[selRow.list]}
-                <input className={input} value={selRow.name} disabled={readOnly} onChange={(e) => rename(selRow.list, selRow.id, e.target.value)} />
-              </label>
-              {polySel && (
-                <div className={labelText}>
-                  {E.kindLabel}
-                  <div className="grid grid-cols-3 gap-0.5 rounded-md bg-sunken p-0.5">
-                    {AREA_KINDS.map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        aria-pressed={polySel.kind === k}
-                        disabled={readOnly}
-                        onClick={() => {
-                          const r = changeKind(venue, selRow.id, k);
-                          edit(r.venue);
-                          setSelected(r.id);
-                        }}
-                        className={`h-7 rounded text-xs font-medium ${polySel.kind === k ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`}
-                      >
-                        {E.kinds3[k]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {gateSel && (
-                <label className={labelText}>
-                  {E.lanes}
-                  <input className={`${input} w-20`} type="number" min={1} max={64} disabled={readOnly} value={gateSel.laneCount} onChange={(e) => setLanes(gateSel.id, e.target.value)} />
-                </label>
-              )}
-              {selRow.list === "parkingLots" && <CarParkPanel venue={venue} lotId={selRow.id} readOnly={readOnly} edit={edit} />}
-              {roadSel && (
-                <div className="flex flex-wrap items-end gap-3">
-                  <label className={labelText}>
-                    {E.roadLanes}
-                    <input className={`${input} w-16`} type="number" min={1} max={4} disabled={readOnly} value={roadSel.laneCount} onChange={(e) => updateRoad(roadSel.id, { laneCount: Math.max(1, Math.min(4, Math.round(Number(e.target.value) || 1))) })} />
-                  </label>
-                  <label className="flex h-8 items-center gap-1.5 text-xs text-muted">
-                    <input type="checkbox" checked={roadSel.publicRoad ?? false} disabled={readOnly} onChange={(e) => updateRoad(roadSel.id, { publicRoad: e.target.checked })} />
-                    {E.publicRoad}
-                  </label>
-                </div>
-              )}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={btnSmall}
-                  disabled={readOnly || !!roadSel || selRow.list === "parkingLots"}
-                  onClick={() => {
-                    const r = duplicateElement(venue, selRow.id);
-                    if (r) {
-                      edit(r.venue);
-                      setSelected(r.id);
-                    }
-                  }}
-                >
-                  {E.duplicate}
-                </button>
-                <button
-                  type="button"
-                  className={btnSmall}
-                  disabled={readOnly}
-                  onClick={() => {
-                    edit(deleteElement(venue, selRow.id));
-                    setSelected(null);
-                  }}
-                >
-                  {E.delete}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section className={`${card} p-3.5`} aria-labelledby="editor-problems">
-          <h3 id="editor-problems" className={cardTitle}>
-            {E.problems}
-          </h3>
-          {problems === null ? (
-            <p className="mt-1 text-xs text-subtle">{E.checking}</p>
-          ) : problems.length === 0 ? (
-            <p className="mt-1 text-sm text-ok">✓ {E.noProblems}</p>
-          ) : (
-            <ul className="mt-1.5 flex flex-col gap-1 text-xs" data-testid="venue-problems">
-              {problems.map((p, k) => (
-                <li key={k} className={p.severity === "error" ? "text-bad" : "text-warn"}>
-                  <button type="button" className="flex gap-1.5 text-left hover:underline disabled:no-underline" disabled={!p.elementId} onClick={() => focus(p.elementId)}>
-                    <span className={`grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white ${p.severity === "error" ? "bg-[#dc2626]" : "bg-[#d97706]"}`}>{k + 1}</span>
-                    <span>{p.message}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(fixCount("removeTiny") > 0 || fixCount("removeIsolated") > 0) && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {fixCount("removeTiny") > 0 && (
-                <button type="button" className={btnSmall} disabled={readOnly} onClick={() => edit(applyFix(venue, problemList, "removeTiny"))}>
-                  {E.fixTiny(fixCount("removeTiny"))}
-                </button>
-              )}
-              {fixCount("removeIsolated") > 0 && (
-                <button type="button" className={btnSmall} disabled={readOnly} onClick={() => edit(applyFix(venue, problemList, "removeIsolated"))}>
-                  {E.fixIsolated(fixCount("removeIsolated"))}
-                </button>
-              )}
-            </div>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={btnPrimary} disabled={readOnly || problems === null} onClick={() => void save()}>
-              {target.kind === "server" ? E.saveServer : E.save}
-            </button>
-            {target.kind === "local" && known.some((v) => v.user && v.id === venue.id) && (
-              <button
-                type="button"
-                className={btn}
-                onClick={() => {
-                  deleteUserVenue(venue.id as string);
-                  if (venue.id) removeVenueImage(browserStore(), venue.id);
-                  open({ kind: "local", venue: blankVenue(newVenueId(), E.newName) });
-                }}
-              >
-                {E.deleteVenue}
-              </button>
-            )}
-          </div>
-        </section>
-
-        <details className={card} open>
-          <summary className="flex cursor-pointer items-center gap-2 px-3.5 py-3">
-            <span className={cardTitle}>{E.elements}</span>
+        <details className="group" open>
+          <summary className="flex cursor-pointer items-center gap-2 px-3 py-3">
+            <IconChevron className="chevron text-subtle transition-transform duration-200" width={12} height={12} />
+            <span className="eyebrow">{E.elements}</span>
             <InfoTip text={E.intro} />
-            <span className="ml-auto text-xs text-subtle tabular">{elementRows.length}</span>
+            <span className="ml-auto font-mono text-xs text-subtle tabular">{elementRows.length}</span>
           </summary>
-          <div className="px-3.5 pb-3.5">
+          <div className="px-3 pb-3">
             {elementRows.length === 0 ? (
-              <p className="text-xs text-muted">{E.noElements}</p>
+              <p className="text-xs text-subtle">{E.noElements}</p>
             ) : (
               <ul className="flex flex-col gap-1 text-sm">
                 {elementRows.map((r) => (
-                  <li key={r.id} className={`flex items-center gap-1.5 rounded px-1 ${selected === r.id ? "bg-accent-soft" : ""}`}>
-                    <input aria-label={`${E.kinds[r.list] ?? r.list} ${r.id}`} className={`${input} h-7 min-w-0 flex-1 text-xs`} value={r.name} disabled={readOnly} onFocus={() => setSelected(r.id)} onChange={(e) => rename(r.list, r.id, e.target.value)} />
+                  <li key={r.id} className={`flex items-center gap-1.5 rounded-md ${selected === r.id ? "bg-accent-soft" : ""}`}>
+                    <input aria-label={`${E.kinds[r.list] ?? r.list} ${r.id}`} className={`${input} h-7 min-w-0 flex-1 border-transparent bg-transparent text-xs hover:border-line`} value={r.name} disabled={readOnly} onFocus={() => setSelected(r.id)} onChange={(e) => rename(r.list, r.id, e.target.value)} />
                     {r.list === "gateGroups" && (
                       <input
                         aria-label={`${E.lanes} ${r.id}`}
+                        title={E.lanes}
                         className={`${input} h-7 w-14 text-xs`}
                         type="number"
                         min={1}
@@ -1237,15 +1307,15 @@ function nearLineElement(v: Venue, p: Point, radius: number): string | null {
 
 /** Swatches for the layers menu: the same colours as on the canvas. */
 const LAYER_SWATCH: Record<Layer, string> = {
-  image: "border-line bg-[linear-gradient(135deg,#cbd5e1,#94a3b8)]",
+  image: "border-line bg-[linear-gradient(135deg,#4b5b80,#1a2440)]",
   detection: "border-line bg-[linear-gradient(90deg,#14b8a6_33%,#dc2626_33%_66%,#d946ef_66%)]",
-  walkable: "border-[#0d9488] bg-[#99f6e4]",
-  obstacles: "border-[#334155] bg-[repeating-linear-gradient(45deg,#e2e8f0_0_2px,#64748b_2px_3px)]",
-  destinations: "border-[#15803d] bg-[#86efac]",
-  roads: "border-[#111827] bg-[#4b5563]",
-  parking: "border-[#b45309] bg-[#fde68a]",
+  walkable: "border-[#2dd4bf] bg-[#123c40]",
+  obstacles: "border-[#7a89a6] bg-[repeating-linear-gradient(45deg,#1a2440_0_2px,#4b5b80_2px_3px)]",
+  destinations: "border-[#34d399] bg-[#0f3f2c]",
+  roads: "border-[#0a0f1c] bg-[#2b3448]",
+  parking: "border-[#d97706] bg-[#fbbf24]/30",
   names: "border-line bg-surface",
-  problems: "border-[#dc2626] bg-[#fecaca]",
+  problems: "border-[#fb7185] bg-[#fb7185]/30",
 };
 
 /** Where to put an element's problem marker: a polygon's centre, a source, a gate's middle, a road's middle point. */
