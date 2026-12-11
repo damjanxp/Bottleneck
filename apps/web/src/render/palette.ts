@@ -203,27 +203,28 @@ export const MAP_LIGHT: MapTheme = {
   agentOutline: 0x111827,
 };
 
+// Dark map tinted to the redesign-2 navy chrome (D-082).
 export const MAP_DARK: MapTheme = {
-  floor: 0x1b1f27,
-  wall: 0x4a5261,
-  grid: 0xffffff,
-  gridAlpha: 0.035,
-  obstacle: 0x2c323c,
-  obstacleEdge: 0x4b5563,
+  floor: 0x0f1526,
+  wall: 0x3a4a70,
+  grid: 0x22d3ee,
+  gridAlpha: 0.05,
+  obstacle: 0x18203a,
+  obstacleEdge: 0x2b3a60,
   shadow: 0x000000,
   shadowAlpha: 0.45,
-  destination: 0x123a2c,
-  destinationEdge: 0x34d399,
-  laneFloor: 0x232833,
-  rope: 0x596273,
+  destination: 0x0d2e3a,
+  destinationEdge: 0x22d3ee,
+  laneFloor: 0x141c33,
+  rope: 0x4a5a80,
   post: 0xcbd5e1,
   armOpen: 0x34d399,
   armClosed: 0x5b6472,
   armFailed: 0xfb923c,
-  source: 0x60a5fa,
+  source: 0xa78bfa,
   label: 0xe5e7eb,
-  labelHalo: 0x0b0d11,
-  agentOutline: 0x0b0d11,
+  labelHalo: 0x05070d,
+  agentOutline: 0x05070d,
 };
 
 /** Spacing of the floor grid, metres (a sense of scale, like floor tiles on a plan). */

@@ -11,7 +11,7 @@ test("[test] first visit: the welcome tour leads to the busiest moment and a com
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   const welcome = page.getByTestId("welcome");
-  await expect(welcome).toContainText("See where the queues form");
+  await expect(welcome).toContainText("Three things to try");
   await expect(welcome).toContainText("Concert, 3 lanes against Concert, 5 lanes");
 
   // Step 1: the busiest moment; the card shrinks to one line.
@@ -21,7 +21,10 @@ test("[test] first visit: the welcome tour leads to the busiest moment and a com
   // Step 2: compare, which runs at once and says which is better.
   await welcome.getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByLabel("Concert, 5 lanes against Concert, 3 lanes").locator('[data-verdict="better"]').first()).toBeVisible({ timeout: 60_000 });
+  // The verdict panel leads with the answer in words, and its tiles carry the verdict per measure.
+  const verdict = page.getByTestId("compare-verdict");
+  await expect(verdict).toContainText("Concert, 5 lanes is better", { timeout: 60_000 });
+  await expect(verdict.locator('[data-measure="stillOutside"]')).toHaveAttribute("data-verdict", "better");
 
   // The gate-opening question comes first.
   const gate = page.getByTestId("gate-opening");

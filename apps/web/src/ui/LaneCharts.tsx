@@ -1,11 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { chartTheme } from "./theme.ts";
 import type { LaneReport } from "@bottleneck/engine";
 import { formatRelativeClock } from "../sim/format.ts";
 import { laneSeries, type ChartSeries } from "../sim/series.ts";
 import { strings } from "../strings.ts";
-import { LaneWaits, ManualBadge } from "./Panels.tsx";
+import { IconChevron } from "./icons.tsx";
+import { LaneWaits } from "./Panels.tsx";
+import { details, detailsSummary, th } from "./styles.ts";
 
 export function Chart({ title, series, anchor, fixedStart, color, bars, unit }: { title: string; series: ChartSeries; anchor: number; fixedStart: boolean; color: string; bars?: boolean; unit: string }) {
   const host = useRef<HTMLDivElement>(null);
@@ -14,9 +17,8 @@ export function Chart({ title, series, anchor, fixedStart, color, bars, unit }: 
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-    const axisColor = dark ? "#cbd5e1" : "#334155";
-    const grid = { stroke: dark ? "#334155" : "#e2e8f0", width: 1 };
+    const axisColor = chartTheme.axis;
+    const grid = { stroke: chartTheme.grid, width: 1 };
     const opts: uPlot.Options = {
       width: Math.max(200, el.clientWidth),
       height: 150,
@@ -54,14 +56,28 @@ export function Chart({ title, series, anchor, fixedStart, color, bars, unit }: 
   }, [series]);
 
   return (
-    <figure className="mt-3">
-      <figcaption className="text-xs font-medium text-muted">{title}</figcaption>
+    <figure className="mt-4">
+      <figcaption className="eyebrow mb-1">{title}</figcaption>
       <div ref={host} className="w-full" />
     </figure>
   );
 }
 
-export function LaneCharts({ name, report, startTime, queueInterval, binSeconds, anchor, fixedStart, onClose }: { name: string; report: LaneReport; startTime: number; queueInterval: number; binSeconds: number; anchor: number; fixedStart: boolean; onClose: () => void }) {
+/** A shared disclosure with the numbers behind a chart, as a table (review C6). */
+export function TableDisclosure({ children }: { children: ReactNode }) {
+  return (
+    <details className={`${details} mt-3`}>
+      <summary className={detailsSummary}>
+        <IconChevron className="chevron transition-transform duration-200" width={12} height={12} />
+        {strings.charts.tableSummary}
+      </summary>
+      <div className="max-h-64 overflow-y-auto px-3 pb-2 scroll-thin">{children}</div>
+    </details>
+  );
+}
+
+/** The selected lane's waits and charts; the heading and the lane actions are drawn by the caller. */
+export function LaneCharts({ report, startTime, queueInterval, binSeconds, anchor, fixedStart }: { report: LaneReport; startTime: number; queueInterval: number; binSeconds: number; anchor: number; fixedStart: boolean }) {
   const C = strings.charts;
   const { queue, throughput } = laneSeries(report, startTime, queueInterval, binSeconds);
   // Table alternative (review C6): one row per 5 minutes.
@@ -73,40 +89,30 @@ export function LaneCharts({ name, report, startTime, queueInterval, binSeconds,
     rows.push({ t, q: queue.y[k] as number, th: bin >= 0 ? ((throughput.y[bin] as number | undefined) ?? 0) : 0 });
   }
   return (
-    <section aria-label={name} className="rounded-lg border border-line p-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">
-          {name}
-          {report.laneType === "manual" && <ManualBadge />}
-        </h3>
-        <button type="button" onClick={onClose} className="rounded px-2 py-0.5 text-xs text-muted underline hover:text-fg">
-          {C.close}
-        </button>
-      </div>
+    <div>
       <LaneWaits report={report} />
-      <Chart title={C.queueTitle} series={queue} anchor={anchor} fixedStart={fixedStart} color="#E69F00" unit={C.people} />
-      <Chart title={C.throughputTitle} series={throughput} anchor={anchor} fixedStart={fixedStart} color="#0072B2" bars unit={C.perMinute} />
-      <details className="mt-2 text-xs">
-        <summary className="cursor-pointer text-muted">{C.tableSummary}</summary>
-        <table className="mt-1 w-full text-left font-mono">
+      <Chart title={C.queueTitle} series={queue} anchor={anchor} fixedStart={fixedStart} color={chartTheme.queue} unit={C.people} />
+      <Chart title={C.throughputTitle} series={throughput} anchor={anchor} fixedStart={fixedStart} color={chartTheme.primary} bars unit={C.perMinute} />
+      <TableDisclosure>
+        <table className="w-full text-left font-mono text-xs tabular-nums">
           <thead>
-            <tr className="text-subtle">
-              <th className="font-normal">{C.time}</th>
-              <th className="font-normal">{C.queue}</th>
-              <th className="font-normal">{C.throughput}</th>
+            <tr>
+              <th className={th}>{C.time}</th>
+              <th className={`${th} text-right`}>{C.queue}</th>
+              <th className={`${th} pr-0 text-right`}>{C.throughput}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.t}>
-                <td>{formatRelativeClock(r.t, anchor, fixedStart)}</td>
-                <td>{r.q}</td>
-                <td>{r.th}</td>
+              <tr key={r.t} className="border-t border-line/60">
+                <td className="py-0.5">{formatRelativeClock(r.t, anchor, fixedStart)}</td>
+                <td className="py-0.5 text-right">{r.q}</td>
+                <td className="py-0.5 text-right">{r.th}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </details>
-    </section>
+      </TableDisclosure>
+    </div>
   );
 }

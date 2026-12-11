@@ -59,9 +59,10 @@ test("publish a venue, open the share and edit links, run a server batch", async
   await reader.getByRole("button", { name: "Hide the map" }).click();
   await reader.getByRole("tab", { name: "Share & server" }).click();
   await expect(reader.getByTestId("access-level")).toContainText("Read-only");
-  await expect(reader.getByRole("button", { name: "Submit to the server" })).toBeDisabled();
   await expect(reader.getByRole("button", { name: "Delete venue" })).toBeDisabled();
   await expect(reader.getByRole("button", { name: "Rotate edit key" })).toBeDisabled();
+  await reader.getByRole("button", { name: "Server runs" }).click();
+  await expect(reader.getByRole("button", { name: "Submit to the server" })).toBeDisabled();
   // The venue editor shows the venue but refuses edits.
   await reader.getByRole("tab", { name: "Edit venue" }).click();
   await expect(reader.getByText(/Read-only link: you can look at this venue/)).toBeVisible();
@@ -88,7 +89,8 @@ test("publish a venue, open the share and edit links, run a server batch", async
   await page.getByRole("tab", { name: "Share & server" }).click();
 
   // A small server batch (3 seeds), followed by polling until it finishes.
-  await page.getByLabel("Job", { exact: true }).selectOption("batch");
+  await page.getByRole("button", { name: "Server runs" }).click();
+  await page.getByRole("group", { name: "Job", exact: true }).getByRole("button", { name: "Batch" }).click();
   await page.getByLabel("Seeds", { exact: true }).fill("3");
   await page.getByRole("button", { name: "Submit to the server" }).click();
   await expect(page.getByText("Submitted.", { exact: false })).toBeVisible();
@@ -104,7 +106,8 @@ test("publish a venue, open the share and edit links, run a server batch", async
   await page.getByRole("region", { name: "Stored runs" }).getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("cell", { name: /computed on the server \(trusted\)/ }).first()).toBeVisible();
 
-  // Clean up: delete the venue (second click confirms).
+  // Clean up: delete the venue (second click confirms). The delete button is under "Links".
+  await page.getByRole("button", { name: "Links", exact: true }).click();
   await page.getByRole("button", { name: "Delete venue" }).click();
   await page.getByRole("button", { name: "Yes, delete" }).click();
   await expect(page).toHaveURL(new URL("/", STACK).toString());

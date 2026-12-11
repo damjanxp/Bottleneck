@@ -64,6 +64,8 @@ test("[test] the car park example: cars drive and park, the exit rush, time unti
   // Lot occupancy and exit queue charts open from the tables.
   await page.locator("[data-lot=car-park]").getByRole("button", { name: "Charts" }).click();
   await expect(page.getByText("Cars parked over time")).toBeVisible();
+  // The barrier list starts collapsed (redesign 2): open it first.
+  await page.locator("section[aria-labelledby=barriers-heading] summary").click();
   await page.locator("[data-barrier=exit-barrier]").getByRole("button", { name: "Charts" }).click();
   await expect(page.getByText("Cars waiting over time (all lanes)")).toBeVisible();
 

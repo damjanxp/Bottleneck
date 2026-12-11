@@ -57,7 +57,8 @@ describe("example scenarios, simulated", () => {
         );
       }
     }
-  }, 300_000);
+    // About 170 s on an idle machine since D-081; a full parallel `npm test` can double that.
+  }, 600_000);
 
   const r = (id: string): Result => results.get(id)!;
 

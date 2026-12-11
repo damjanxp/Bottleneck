@@ -44,7 +44,9 @@ function scenarioValidatorPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), scenarioValidatorPlugin()],
   worker: { format: "es" },
-  build: { target: "es2023", sourcemap: true },
+  // Fonts are never inlined as data: URIs (the CSP allows fonts from 'self' only; some @fontsource
+  // subsets are under the 4 KB inline limit).
+  build: { target: "es2023", sourcemap: true, assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined) },
   // `vite preview` behaves like static hosting (no backend), unless API_PROXY names a running API
   // (e.g. API_PROXY=http://localhost:5080 npx vite preview --port 4174): then it proxies like Caddy.
   preview: { headers: securityHeaders, port: 4173, strictPort: true, proxy: previewProxy },

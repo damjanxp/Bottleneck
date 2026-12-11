@@ -59,8 +59,9 @@ test("[test] draw a venue, save, reload: unchanged", async ({ page }) => {
   await page.getByLabel("Venue name").fill("Test hall");
 
   // A walkable floor dragged out as a rectangle.
-  await page.getByRole("group", { name: "Draw as" }).getByRole("button", { name: "Walkable" }).click();
+  // (Draw as and the drawing style show only while a drawing tool is active.)
   await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+  await page.getByRole("group", { name: "Draw as" }).getByRole("button", { name: "Walkable" }).click();
   await dragOn(page, canvas, [5, 5], [95, 55]);
 
   await page.getByRole("button", { name: "Source", exact: true }).click();
@@ -71,9 +72,9 @@ test("[test] draw a venue, save, reload: unchanged", async ({ page }) => {
   await clickAt(canvas, 50, 15);
 
   // A destination drawn by clicking its corners, finished with Enter.
+  await page.getByRole("button", { name: "Area", exact: true }).click();
   await page.getByRole("group", { name: "Draw as" }).getByRole("button", { name: "Destination" }).click();
   await page.getByRole("group", { name: "Drawing style" }).getByRole("button", { name: "Click points" }).click();
-  await page.getByRole("button", { name: "Area", exact: true }).click();
   for (const [x, y] of [
     [80, 20],
     [92, 20],

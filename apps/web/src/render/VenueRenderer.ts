@@ -18,6 +18,7 @@
  */
 
 import "pixi.js/unsafe-eval";
+import { DARK_THEME } from "../ui/theme.ts";
 import { Application, CanvasSource, Container, Graphics, Particle, ParticleContainer, Rectangle, Sprite, Text, Texture } from "pixi.js";
 import type { BarrierLaneLive, LaneLayout, LaneLive, VehicleLayout } from "@bottleneck/engine";
 import type { Point, Polygon, Venue } from "@bottleneck/schema";
@@ -173,7 +174,7 @@ export class VenueRenderer {
     });
     app.ticker.stop();
     host.appendChild(canvas);
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const dark = DARK_THEME; // redesign 2 is dark only (D-082)
     const r = new VenueRenderer(app, host, canvas, dark);
     r.setup();
     return r;

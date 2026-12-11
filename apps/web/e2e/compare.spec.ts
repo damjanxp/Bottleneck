@@ -25,6 +25,13 @@ async function compare(page: Page, first: string, second: string): Promise<void>
   await page.getByRole("button", { name: "Run comparison" }).click();
 }
 
+/** The verdict tiles show first; the detailed table and the differences in words sit behind a disclosure. */
+async function openDetails(page: Page): Promise<void> {
+  const summary = page.getByText("All numbers and differences");
+  await expect(summary).toBeVisible({ timeout: 240_000 });
+  await summary.click();
+}
+
 test("[test] Comparing 3 vs 5 lanes on the concert example shows highlighted differences", async ({ page }) => {
   test.setTimeout(300_000);
   const problems: string[] = [];
@@ -46,8 +53,10 @@ test("[test] Comparing 3 vs 5 lanes on the concert example shows highlighted dif
   await page.getByRole("tab", { name: "Compare" }).click();
   const t0 = Date.now();
   await compare(page, "Concert, 3 lanes", "Concert, 5 lanes");
+  await expect(page.getByTestId("compare-verdict")).toContainText("Concert, 5 lanes is better", { timeout: 240_000 });
+  await openDetails(page);
   const words = page.getByRole("list", { name: "Concert, 5 lanes against Concert, 3 lanes" });
-  await expect(words).toBeVisible({ timeout: 240_000 });
+  await expect(words).toBeVisible();
   console.log(`[compare] 2 concert runs took ${Date.now() - t0} ms in the browser`);
 
   // Highlighted difference rows, with the verdict in words (not colour only).
@@ -73,8 +82,10 @@ test("[test] Comparing 3 vs 5 lanes on the concert example shows highlighted dif
 
   // The other way round, the same difference is "worse".
   await compare(page, "Concert, 5 lanes", "Concert, 3 lanes");
+  await expect(page.getByTestId("compare-verdict")).toContainText("Concert, 3 lanes is worse", { timeout: 240_000 });
+  await openDetails(page);
   const reversed = page.getByRole("list", { name: "Concert, 3 lanes against Concert, 5 lanes" });
-  await expect(reversed).toBeVisible({ timeout: 240_000 });
+  await expect(reversed).toBeVisible();
   await expect(reversed.locator('li[data-measure="stillOutside"]')).toHaveAttribute("data-verdict", "worse");
   await expect(reversed.locator('li[data-measure="p95PeakWait"]')).toHaveAttribute("data-verdict", "worse");
   await expect(reversed.locator('li[data-measure="stillOutside"]')).toContainText("worse");
