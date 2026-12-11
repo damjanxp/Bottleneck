@@ -24,7 +24,7 @@ test("record the README demo", async ({ browser }) => {
     recordVideo: { dir: outDir, size: { width: 1280, height: 720 } },
   });
   const page = await context.newPage();
-  await page.goto("/");
+  await page.goto("/#app"); // straight into the app (this context does not get the config storageState)
   const welcome = page.getByTestId("welcome");
   await expect(welcome).toBeVisible();
   await expect(page.getByLabel("Event clock")).toBeVisible();
@@ -45,8 +45,8 @@ test("record the README demo", async ({ browser }) => {
 
   // Step 2: compare 3 vs 5 lanes; the gate-opening question comes first.
   await welcome.getByRole("button", { name: "Compare" }).click();
-  const words = page.getByRole("list", { name: "Concert, 5 lanes against Concert, 3 lanes" });
-  await expect(words).toBeVisible({ timeout: 240_000 });
+  const words = page.getByTestId("compare-verdict");
+  await expect(words).toContainText("Concert, 5 lanes is better", { timeout: 240_000 });
   await page.waitForTimeout(2500);
   // The gate-opening search itself takes about a minute (too long for a GIF); its card leads the page.
   await expect(page.getByTestId("gate-opening")).toBeVisible();

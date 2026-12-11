@@ -108,8 +108,13 @@ test("seeking back restores a checkpoint and gives exactly the forward state; +1
   t0 = Date.now();
   await page.getByRole("button", { name: "Add one lane at Main turnstiles" }).click();
   await expect(page.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
+  const verdict = page.getByTestId("compare-verdict");
+  await expect(verdict).toContainText("Concert, 3 lanes: Main turnstiles 4 lanes is better", { timeout: 180_000 });
+  await expect(verdict.locator('[data-measure="stillOutside"]')).toHaveAttribute("data-verdict", "better");
+  // The differences in words sit behind the "All numbers and differences" disclosure.
+  await page.getByText("All numbers and differences").click();
   const words = page.getByRole("list", { name: "Concert, 3 lanes: Main turnstiles 4 lanes against Concert, 3 lanes: Main turnstiles 3 lanes" });
-  await expect(words).toBeVisible({ timeout: 180_000 });
+  await expect(words).toBeVisible();
   console.log(`[replay] +1 lane: comparison of 2 runs took ${Date.now() - t0} ms`);
   await expect(words.locator('li[data-measure="stillOutside"]')).toHaveAttribute("data-verdict", "better");
 

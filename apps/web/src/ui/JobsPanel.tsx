@@ -1,9 +1,10 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Scenario } from "@bottleneck/schema";
 import { ApiError, READ_ONLY_MESSAGE, type JobResponse, type JobSummary, type RunSummary } from "../api/client.ts";
 import {
   KIND_LABEL,
   METRIC_LABEL,
+  STATUS_LABEL,
   SWEEP_METRICS,
   batchRequest,
   batchRows,
@@ -27,7 +28,8 @@ import { userChoices } from "../library/catalog.ts";
 import { formatDuration, formatPercent } from "../sim/format.ts";
 import { elementName } from "../sim/parameters.ts";
 import { strings } from "../strings.ts";
-import { btnPrimary, btnSmall, card, input, labelText } from "./styles.ts";
+import { IconChevron, InfoTip, QueueLoader } from "./icons.tsx";
+import { btnPrimary, btnSmall, card, cardTitle, chip, chipAccent, chipBad, chipOk, chipWarn, details, detailsSummary, input, labelText, segment, segmentOn, segmented, td, th } from "./styles.ts";
 import type { Library } from "./useLibrary.ts";
 import type { Jobs } from "./useJobs.ts";
 import type { Server, SharedVenue } from "./useServer.ts";
@@ -118,13 +120,16 @@ export function JobsPanel({ venue, jobs, canEdit, library, server }: { venue: Sh
   return (
     <>
       <section className={card} aria-labelledby="jobs-heading">
-        <h2 id="jobs-heading" className="text-lg font-semibold">
-          {J.heading}
-        </h2>
-        <p className="mt-1 text-sm text-muted">{J.intro}</p>
-        {!canEdit && <p className="mt-2 text-sm text-muted">{J.readOnly}</p>}
+        <div className="flex items-center gap-2">
+          <h2 id="jobs-heading" className={cardTitle}>
+            {J.heading}
+          </h2>
+          <InfoTip text={J.introMore} />
+          {!canEdit && <span className={chipWarn}>{J.readOnly}</span>}
+        </div>
+        <p className="mt-1 text-xs text-muted">{J.intro}</p>
         {options.length === 0 ? (
-          <p className="mt-2 text-sm text-subtle">{J.noScenarios}</p>
+          <p className="mt-3 text-sm text-subtle">{J.noScenarios}</p>
         ) : (
           <fieldset disabled={!canEdit} className="mt-3 flex flex-col gap-3" title={canEdit ? undefined : READ_ONLY_MESSAGE}>
             <div className="flex flex-wrap items-end gap-3">
@@ -138,71 +143,78 @@ export function JobsPanel({ venue, jobs, canEdit, library, server }: { venue: Sh
                   ))}
                 </select>
               </label>
-              <label className={labelText}>
-                {J.kind}
-                <select aria-label={J.kind} className={input} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-                  <option value="batch">{J.kinds.batch}</option>
-                  <option value="laneSweep">{J.kinds.laneSweep}</option>
-                  <option value="gateOpeningSweep">{J.kinds.gateOpeningSweep}</option>
-                </select>
-              </label>
+              <div className={segmented} role="group" aria-label={J.kind}>
+                {(["batch", "laneSweep", "gateOpeningSweep"] as const).map((k) => (
+                  <button key={k} type="button" className={`${segment} ${kind === k ? segmentOn : ""}`} aria-pressed={kind === k} title={J.kindHints[k]} onClick={() => setKind(k)}>
+                    {J.kinds[k]}
+                  </button>
+                ))}
+              </div>
             </div>
             {kind === "batch" && <div className="flex flex-wrap items-end gap-3">{numberField(J.seeds, seeds, setSeeds, 1, 100)}</div>}
             {kind === "laneSweep" && (
-              <div className="flex flex-wrap items-end gap-3">
-                <label className={labelText}>
-                  {J.element}
-                  <select
-                    aria-label={J.element}
-                    className={input}
-                    value={element?.id ?? ""}
-                    onChange={(e) => {
-                      setElementId(e.target.value);
-                      setMinLanes(null);
-                      setMaxLanes(null);
-                    }}
-                  >
-                    {elements.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.name} ({J.elementKinds[e.kind]}, {J.lanesNow(e.laneCount)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {numberField(J.minLanes, lo, setMinLanes, 1, 64)}
-                {numberField(J.maxLanes, hi, setMaxLanes, 1, 64)}
-                {numberField(J.seedsPerPoint, seedsPerPoint, setSeedsPerPoint, 1, 30)}
-                {numberField(J.targetMinutes, targetMinutes, setTargetMinutes, 0, 600, 0.5)}
-                <label className={labelText}>
-                  {J.metric}
-                  <select aria-label={J.metric} className={input} value={metric} onChange={(e) => setMetric(e.target.value as SweepMetric)}>
-                    {SWEEP_METRICS.map((m) => (
-                      <option key={m} value={m}>
-                        {METRIC_LABEL[m]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <RuleField rule={rule} setRule={setRule} />
-              </div>
+              <>
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className={labelText}>
+                    {J.element}
+                    <select
+                      aria-label={J.element}
+                      className={input}
+                      value={element?.id ?? ""}
+                      onChange={(e) => {
+                        setElementId(e.target.value);
+                        setMinLanes(null);
+                        setMaxLanes(null);
+                      }}
+                    >
+                      {elements.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.name} ({J.elementKinds[e.kind]}, {J.lanesNow(e.laneCount)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {numberField(J.minLanes, lo, setMinLanes, 1, 64)}
+                  {numberField(J.maxLanes, hi, setMaxLanes, 1, 64)}
+                  {numberField(J.targetMinutes, targetMinutes, setTargetMinutes, 0, 600, 0.5)}
+                </div>
+                <Advanced>
+                  {numberField(J.seedsPerPoint, seedsPerPoint, setSeedsPerPoint, 1, 30)}
+                  <label className={labelText}>
+                    {J.metric}
+                    <select aria-label={J.metric} className={input} value={metric} onChange={(e) => setMetric(e.target.value as SweepMetric)}>
+                      {SWEEP_METRICS.map((m) => (
+                        <option key={m} value={m}>
+                          {METRIC_LABEL[m]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <RuleField rule={rule} setRule={setRule} />
+                </Advanced>
+              </>
             )}
             {kind === "gateOpeningSweep" && (
-              <div className="flex flex-wrap items-end gap-3">
-                <label className={labelText}>
-                  {J.candidates}
-                  <input aria-label={J.candidates} className={`${input} min-w-[18rem]`} value={candidates} onChange={(e) => setCandidates(e.target.value)} />
-                </label>
-                {numberField(J.targetShare, targetShare, setTargetShare, 1, 100)}
-                {numberField(J.seedsPerPoint, seedsPerPoint, setSeedsPerPoint, 1, 30)}
-                <RuleField rule={rule} setRule={setRule} />
-                {eventStart === null && <p className="text-sm text-bad">{J.needsStart}</p>}
-              </div>
+              <>
+                <div className="flex flex-wrap items-end gap-3">
+                  {numberField(J.targetShare, targetShare, setTargetShare, 1, 100)}
+                  {eventStart === null && <p className="text-sm text-bad">{J.needsStart}</p>}
+                </div>
+                <Advanced>
+                  <label className={labelText}>
+                    {J.candidates}
+                    <input aria-label={J.candidates} className={`${input} min-w-[18rem]`} value={candidates} onChange={(e) => setCandidates(e.target.value)} />
+                  </label>
+                  {numberField(J.seedsPerPoint, seedsPerPoint, setSeedsPerPoint, 1, 30)}
+                  <RuleField rule={rule} setRule={setRule} />
+                </Advanced>
+              </>
             )}
-            <div>
+            <div className="flex items-center gap-2">
               <button type="button" className={btnPrimary} onClick={() => void submit()} disabled={busy || !canEdit}>
                 {busy ? J.submitting : J.submit}
               </button>
-              <p className="mt-1 text-xs text-subtle">{J.budget}</p>
+              <InfoTip text={J.budget} />
             </div>
           </fieldset>
         )}
@@ -214,8 +226,8 @@ export function JobsPanel({ venue, jobs, canEdit, library, server }: { venue: Sh
       </section>
 
       <section className={card} aria-labelledby="joblist-heading">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="joblist-heading" className="text-lg font-semibold">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="joblist-heading" className={cardTitle}>
             {J.listHeading}
           </h2>
           <button type="button" className={btnSmall} onClick={() => void jobs.refresh()}>
@@ -235,10 +247,26 @@ export function JobsPanel({ venue, jobs, canEdit, library, server }: { venue: Sh
   );
 }
 
+/** Rarely changed job fields, closed by default. */
+function Advanced({ children }: { children: ReactNode }) {
+  return (
+    <details className={details}>
+      <summary className={detailsSummary}>
+        <IconChevron className="chevron transition-transform duration-200" width={12} height={12} />
+        {J.advanced}
+      </summary>
+      <div className="flex flex-wrap items-end gap-3 px-3 pb-3">{children}</div>
+    </details>
+  );
+}
+
 function RuleField({ rule, setRule }: { rule: SweepRule; setRule: (r: SweepRule) => void }) {
   return (
-    <label className={labelText} title={J.ruleHint}>
-      {J.rule}
+    <label className={labelText}>
+      <span className="flex items-center gap-1.5">
+        {J.rule}
+        <InfoTip text={J.ruleHint} />
+      </span>
       <select aria-label={J.rule} className={input} value={rule} onChange={(e) => setRule(e.target.value as SweepRule)}>
         <option value="mean">{J.rules.mean}</option>
         <option value="ci">{J.rules.ci}</option>
@@ -246,6 +274,8 @@ function RuleField({ rule, setRule }: { rule: SweepRule; setRule: (r: SweepRule)
     </label>
   );
 }
+
+const STATUS_CHIP: Record<JobSummary["status"], string> = { queued: chip, running: chipAccent, succeeded: chipOk, failed: chipBad, cancelled: chipWarn };
 
 function JobRow({ job, detail, jobs, venue, canEdit }: { job: JobSummary | JobResponse; detail: JobResponse | undefined; jobs: Jobs; venue: SharedVenue; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
@@ -264,18 +294,22 @@ function JobRow({ job, detail, jobs, venue, canEdit }: { job: JobSummary | JobRe
   }, [open, job.status, job.id]);
 
   return (
-    <li className="rounded-lg border border-line p-2" data-testid="job-row" data-status={job.status}>
+    <li className="rounded-lg border border-line bg-sunken/40 px-3 py-2" data-testid="job-row" data-status={job.status}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-medium">
-            {KIND_LABEL[job.kind]}
-            {scenarioName && ` · ${scenarioName}`}
-          </p>
-          <p className="text-xs text-muted" role="status">
-            {jobStatusText(job)} · {new Date(job.createdAt).toLocaleString("en-GB")}
-          </p>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={STATUS_CHIP[job.status]}>{STATUS_LABEL[job.status]}</span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">
+              {KIND_LABEL[job.kind]}
+              {scenarioName && <span className="font-normal text-muted"> · {scenarioName}</span>}
+            </p>
+            <p className="text-xs text-subtle" role="status">
+              {job.status === "succeeded" ? J.runs(job.progress.totalRuns) : jobStatusText(job)} · {new Date(job.createdAt).toLocaleString("en-GB")}
+            </p>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex items-center gap-1">
+          {active && <QueueLoader dots={5} />}
           {job.status === "succeeded" && (
             <button type="button" className={btnSmall} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
               {open ? J.hideResult : J.showResult}
@@ -292,7 +326,11 @@ function JobRow({ job, detail, jobs, venue, canEdit }: { job: JobSummary | JobRe
           )}
         </div>
       </div>
-      {active && <progress className="mt-1 h-2 w-full accent-amber-500" max={1} value={progressFraction(job)} aria-label={J.progress} />}
+      {active && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-label={J.progress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressFraction(job) * 100)}>
+          <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${Math.round(progressFraction(job) * 100)}%` }} />
+        </div>
+      )}
       {error && (
         <p className="mt-1 text-sm text-bad" role="alert">
           {error}
@@ -306,8 +344,11 @@ function JobRow({ job, detail, jobs, venue, canEdit }: { job: JobSummary | JobRe
 function TrustedNote({ job }: { job: JobResponse }) {
   const r = jobResult(job);
   return (
-    <p className="text-xs text-ok">
-      ✓ {J.trusted} · {J.engine(job.engineVersion ?? "?")} · {J.runs(r?.runs ?? job.progress.totalRuns)} · {J.seedsUsed(r?.seeds.length ?? 0)}
+    <p className="flex flex-wrap items-center gap-1.5">
+      <span className={chipOk}>✓ {J.trusted}</span>
+      <span className="text-xs text-subtle">
+        {J.engine(job.engineVersion ?? "?")} · {J.runs(r?.runs ?? job.progress.totalRuns)} · {J.seedsUsed(r?.seeds.length ?? 0)}
+      </span>
     </p>
   );
 }
@@ -324,22 +365,22 @@ export function JobResultView({ job, venue }: { job: JobResponse; venue: SharedV
     return (
       <div className="mt-2" data-testid="batch-result">
         <TrustedNote job={job} />
-        <table className="mt-1 w-full text-left text-sm">
-          <thead className="text-xs text-subtle">
+        <table className="mt-2 w-full text-left text-sm">
+          <thead>
             <tr>
-              <th className="py-1 pr-3 font-normal">{J.measure}</th>
-              <th className="py-1 pr-3 text-right font-normal">{J.meanCi}</th>
-              <th className="py-1 text-right font-normal">n</th>
+              <th className={th}>{J.measure}</th>
+              <th className={`${th} text-right`}>{J.meanCi}</th>
+              <th className={`${th} text-right`}>n</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.key} className="border-t border-line">
-                <th scope="row" className="py-1 pr-3 font-normal">
+              <tr key={row.key} className="">
+                <th scope="row" className={`${td} font-normal`}>
                   {row.label}
                 </th>
-                <td className="py-1 pr-3 text-right tabular-nums">{row.value}</td>
-                <td className="py-1 text-right tabular-nums">{row.n}</td>
+                <td className={`${td} text-right tabular-nums`}>{row.value}</td>
+                <td className={`${td} text-right tabular-nums`}>{row.n}</td>
               </tr>
             ))}
           </tbody>
@@ -353,30 +394,30 @@ export function JobResultView({ job, venue }: { job: JobResponse; venue: SharedV
     return (
       <div className="mt-2" data-testid="lane-sweep-result">
         <TrustedNote job={job} />
-        <p className="mt-1 font-semibold">{s.main}</p>
-        <p className="text-sm">{s.byMean}</p>
-        <p className="text-sm">{s.byCi}</p>
+        <p className="mt-2 font-display text-base font-semibold">{s.main}</p>
+        <p className="text-xs text-muted">{s.byMean}</p>
+        <p className="text-xs text-muted">{s.byCi}</p>
         <Suspense fallback={null}>
           <SweepChart result={r} />
         </Suspense>
         <table className="mt-2 w-full text-left text-sm">
-          <caption className="text-left text-xs text-subtle">{J.sweepTable(METRIC_LABEL[r.metric], formatDuration(r.targetWait))}</caption>
-          <thead className="text-xs text-subtle">
+          <caption className="pb-1 text-left text-xs text-subtle">{J.sweepTable(METRIC_LABEL[r.metric], formatDuration(r.targetWait))}</caption>
+          <thead>
             <tr>
-              <th className="py-1 pr-3 font-normal">{J.laneCount}</th>
-              <th className="py-1 pr-3 text-right font-normal">{J.meanCi}</th>
-              <th className="py-1 text-right font-normal">{J.meets}</th>
+              <th className={th}>{J.laneCount}</th>
+              <th className={`${th} text-right`}>{J.meanCi}</th>
+              <th className={`${th} text-right`}>{J.meets}</th>
             </tr>
           </thead>
           <tbody>
             {r.points.map((p) => (
-              <tr key={p.laneCount} className={`border-t border-line ${p.laneCount === r.answer ? "font-semibold" : ""}`}>
-                <th scope="row" className="py-1 pr-3 font-normal">
+              <tr key={p.laneCount} className={`${p.laneCount === r.answer ? "font-semibold" : ""}`}>
+                <th scope="row" className={`${td} font-normal`}>
                   {p.laneCount}
                   {p.laneCount === r.answer ? ` ← ${J.answer}` : ""}
                 </th>
-                <td className="py-1 pr-3 text-right tabular-nums">{p.target.mean === null ? "–" : `${formatDuration(p.target.mean)}${p.target.ci95HalfWidth !== null && Number.isFinite(p.target.ci95HalfWidth) ? ` ± ${formatDuration(p.target.ci95HalfWidth)}` : ""}`}</td>
-                <td className="py-1 text-right">{p.meetsByCi ? J.meetsCi : p.meetsByMean ? J.meetsMean : J.meetsNo}</td>
+                <td className={`${td} text-right tabular-nums`}>{p.target.mean === null ? "–" : `${formatDuration(p.target.mean)}${p.target.ci95HalfWidth !== null && Number.isFinite(p.target.ci95HalfWidth) ? ` ± ${formatDuration(p.target.ci95HalfWidth)}` : ""}`}</td>
+                <td className={`${td} text-right`}>{p.meetsByCi ? J.meetsCi : p.meetsByMean ? J.meetsMean : J.meetsNo}</td>
               </tr>
             ))}
           </tbody>
@@ -389,26 +430,26 @@ export function JobResultView({ job, venue }: { job: JobResponse; venue: SharedV
   return (
     <div className="mt-2" data-testid="gate-sweep-result">
       <TrustedNote job={job} />
-      <p className="mt-1 font-semibold">{h.main}</p>
-      <p className="text-sm">{h.byMean}</p>
-      <p className="text-sm">{h.byCi}</p>
+      <p className="mt-2 font-display text-base font-semibold">{h.main}</p>
+      <p className="text-xs text-muted">{h.byMean}</p>
+      <p className="text-xs text-muted">{h.byCi}</p>
       <table className="mt-2 w-full text-left text-sm">
-        <caption className="text-left text-xs text-subtle">{J.gateTable(formatPercent(r.targetShareInside))}</caption>
-        <thead className="text-xs text-subtle">
+        <caption className="pb-1 text-left text-xs text-subtle">{J.gateTable(formatPercent(r.targetShareInside))}</caption>
+        <thead>
           <tr>
-            <th className="py-1 pr-3 font-normal">{J.gatesOpen}</th>
-            <th className="py-1 pr-3 text-right font-normal">{J.shareInside}</th>
-            <th className="py-1 text-right font-normal">{J.meets}</th>
+            <th className={th}>{J.gatesOpen}</th>
+            <th className={`${th} text-right`}>{J.shareInside}</th>
+            <th className={`${th} text-right`}>{J.meets}</th>
           </tr>
         </thead>
         <tbody>
           {gateSweepRows(r, timeline).map((row) => (
-            <tr key={row.gatesOpen} className={`border-t border-line ${row.gatesOpen === r.answer ? "font-semibold" : ""}`}>
-              <th scope="row" className="py-1 pr-3 font-normal">
+            <tr key={row.gatesOpen} className={`${row.gatesOpen === r.answer ? "font-semibold" : ""}`}>
+              <th scope="row" className={`${td} font-normal`}>
                 {row.time}
               </th>
-              <td className="py-1 pr-3 text-right tabular-nums">{row.share}</td>
-              <td className="py-1 text-right">{row.meets}</td>
+              <td className={`${td} text-right tabular-nums`}>{row.share}</td>
+              <td className={`${td} text-right`}>{row.meets}</td>
             </tr>
           ))}
         </tbody>
@@ -439,15 +480,15 @@ function RunsPanel({ venue, server, canEdit }: { venue: SharedVenue; server: Ser
 
   return (
     <section className={card} aria-labelledby="runs-heading">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="runs-heading" className="text-lg font-semibold">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="runs-heading" className={cardTitle}>
           {J.runsHeading}
+          <InfoTip className="ml-1.5 align-middle" text={J.runsIntro} />
         </h2>
         <button type="button" className={btnSmall} onClick={() => void load()}>
           {J.refresh}
         </button>
       </div>
-      <p className="mt-1 text-sm text-muted">{J.runsIntro}</p>
       {error && (
         <p className="mt-1 text-sm text-bad" role="alert">
           {error}
@@ -456,23 +497,23 @@ function RunsPanel({ venue, server, canEdit }: { venue: SharedVenue; server: Ser
       {runs && runs.length === 0 && <p className="mt-2 text-sm text-subtle">{J.noRuns}</p>}
       {runs && runs.length > 0 && (
         <table className="mt-2 w-full text-left text-sm">
-          <thead className="text-xs text-subtle">
+          <thead>
             <tr>
-              <th className="py-1 pr-3 font-normal">{J.origin}</th>
-              <th className="py-1 pr-3 font-normal">{J.scenario}</th>
-              <th className="py-1 pr-3 text-right font-normal">{J.seed}</th>
-              <th className="py-1 pr-3 font-normal">{J.hash}</th>
-              <th className="py-1 font-normal" />
+              <th className={th}>{J.origin}</th>
+              <th className={th}>{J.scenario}</th>
+              <th className={`${th} text-right`}>{J.seed}</th>
+              <th className={th}>{J.hash}</th>
+              <th className={th} />
             </tr>
           </thead>
           <tbody>
             {runs.map((r) => (
-              <tr key={r.id} className="border-t border-line">
-                <td className="py-1 pr-3">{r.origin === "job" ? `✓ ${J.trusted}` : J.reported}</td>
-                <td className="py-1 pr-3">{name(r.scenarioId)}</td>
-                <td className="py-1 pr-3 text-right tabular-nums">{r.seed}</td>
-                <td className="py-1 pr-3 font-mono text-xs">{r.metricsHash}</td>
-                <td className="py-1 text-right">
+              <tr key={r.id} className="">
+                <td className={td}>{r.origin === "job" ? `✓ ${J.trusted}` : J.reported}</td>
+                <td className={td}>{name(r.scenarioId)}</td>
+                <td className={`${td} text-right tabular-nums`}>{r.seed}</td>
+                <td className={`${td} font-mono text-xs`}>{r.metricsHash}</td>
+                <td className={`${td} text-right`}>
                   {r.origin === "clientReported" && (
                     <button
                       type="button"

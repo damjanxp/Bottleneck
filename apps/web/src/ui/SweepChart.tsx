@@ -67,8 +67,8 @@ export function SweepChart({ result }: { result: LaneSweepResult }) {
       cursor: { drag: { x: false, y: false } },
       scales: { x: { time: false, range: (_u, a, b) => [a - 0.5, b + 0.5] }, y: { range: () => [0, top] } },
       axes: [
-        { stroke: axisColor, grid, label: J.laneCount, values: (_u, splits) => splits.map((s) => (Number.isInteger(s) ? String(s) : "")) },
-        { stroke: axisColor, grid, size: 50, label: J.minutes },
+        { stroke: axisColor, grid: { show: false }, ticks: { show: false }, label: J.laneCount, values: (_u, splits) => splits.map((s) => (Number.isInteger(s) ? String(s) : "")) },
+        { stroke: axisColor, grid, ticks: { show: false }, size: 50, label: J.minutes },
       ],
       series: [
         { label: J.laneCount },
@@ -86,5 +86,5 @@ export function SweepChart({ result }: { result: LaneSweepResult }) {
     };
   }, [result]);
 
-  return <div ref={host} className="w-full" role="img" aria-label={J.chartLabel} />;
+  return <div ref={host} className="chart-host w-full" role="img" aria-label={J.chartLabel} />;
 }
