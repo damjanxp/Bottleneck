@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { chartTheme } from "./theme.ts";
 import type { LaneReport } from "@bottleneck/engine";
 import { formatRelativeClock } from "../sim/format.ts";
 import { laneSeries, type ChartSeries } from "../sim/series.ts";
@@ -14,9 +15,8 @@ export function Chart({ title, series, anchor, fixedStart, color, bars, unit }: 
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-    const axisColor = dark ? "#cbd5e1" : "#334155";
-    const grid = { stroke: dark ? "#334155" : "#e2e8f0", width: 1 };
+    const axisColor = chartTheme.axis;
+    const grid = { stroke: chartTheme.grid, width: 1 };
     const opts: uPlot.Options = {
       width: Math.max(200, el.clientWidth),
       height: 150,
@@ -84,8 +84,8 @@ export function LaneCharts({ name, report, startTime, queueInterval, binSeconds,
         </button>
       </div>
       <LaneWaits report={report} />
-      <Chart title={C.queueTitle} series={queue} anchor={anchor} fixedStart={fixedStart} color="#E69F00" unit={C.people} />
-      <Chart title={C.throughputTitle} series={throughput} anchor={anchor} fixedStart={fixedStart} color="#0072B2" bars unit={C.perMinute} />
+      <Chart title={C.queueTitle} series={queue} anchor={anchor} fixedStart={fixedStart} color={chartTheme.queue} unit={C.people} />
+      <Chart title={C.throughputTitle} series={throughput} anchor={anchor} fixedStart={fixedStart} color={chartTheme.primary} bars unit={C.perMinute} />
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-muted">{C.tableSummary}</summary>
         <table className="mt-1 w-full text-left font-mono">

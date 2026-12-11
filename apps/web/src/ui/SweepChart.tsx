@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { chartTheme } from "./theme.ts";
 import { laneSweepChart, type LaneSweepResult } from "../api/jobs.ts";
 import { strings } from "../strings.ts";
 
@@ -20,14 +21,13 @@ export function SweepChart({ result }: { result: LaneSweepResult }) {
     const d = laneSweepChart(result);
     const min = (v: number | null) => (v === null ? null : v / 60);
     const data: uPlot.AlignedData = [d.x, d.mean.map(min), d.target.map((t) => t / 60)];
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-    const axisColor = dark ? "#cbd5e1" : "#334155";
-    const grid = { stroke: dark ? "#334155" : "#e2e8f0", width: 1 };
+    const axisColor = chartTheme.axis;
+    const grid = { stroke: chartTheme.grid, width: 1 };
     const highlight = d.highlight;
     const drawBars = (u: uPlot) => {
       const ctx = u.ctx;
       ctx.save();
-      ctx.strokeStyle = "#0072B2";
+      ctx.strokeStyle = chartTheme.primary;
       ctx.lineWidth = 2 * devicePixelRatio;
       d.x.forEach((x, i) => {
         const lo = d.low[i];
@@ -50,7 +50,7 @@ export function SweepChart({ result }: { result: LaneSweepResult }) {
         const i = d.x.indexOf(highlight);
         const m = d.mean[i];
         if (i >= 0 && m !== null && m !== undefined) {
-          ctx.strokeStyle = "#009E73";
+          ctx.strokeStyle = "#34d399";
           ctx.lineWidth = 3 * devicePixelRatio;
           ctx.beginPath();
           ctx.arc(u.valToPos(highlight, "x", true), u.valToPos(m / 60, "y", true), 9 * devicePixelRatio, 0, 2 * Math.PI);
@@ -72,8 +72,8 @@ export function SweepChart({ result }: { result: LaneSweepResult }) {
       ],
       series: [
         { label: J.laneCount },
-        { label: J.meanWithCi, stroke: "#0072B2", width: 2, points: { show: true, size: 7 } },
-        { label: J.targetLine, stroke: "#E69F00", width: 2, dash: [8, 4], points: { show: false } },
+        { label: J.meanWithCi, stroke: chartTheme.primary, width: 2, points: { show: true, size: 7 } },
+        { label: J.targetLine, stroke: chartTheme.target, width: 2, dash: [8, 4], points: { show: false } },
       ],
       hooks: { draw: [drawBars] },
     };

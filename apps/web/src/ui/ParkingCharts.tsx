@@ -1,4 +1,5 @@
 import type { BarrierLaneReport, LotReport } from "@bottleneck/schema";
+import { chartTheme } from "./theme.ts";
 import { formatRelativeClock } from "../sim/format.ts";
 import { barrierQueueSeries, lotOccupancySeries } from "../sim/parking.ts";
 import type { ChartSeries } from "../sim/series.ts";
@@ -37,7 +38,7 @@ export function LotChart({ name, report, startTime, binSeconds, anchor, fixedSta
   return (
     <section aria-label={`${name}: ${strings.lots.occupancyTitle}`} className="rounded-lg border border-line p-3">
       <h3 className="text-sm font-semibold">{name}</h3>
-      <Chart title={`${strings.lots.occupancyTitle} (${report.stalls} ${strings.parameters.labels.stalls})`} series={series} anchor={anchor} fixedStart={fixedStart} color="#64748B" unit={strings.lots.cars} />
+      <Chart title={`${strings.lots.occupancyTitle} (${report.stalls} ${strings.parameters.labels.stalls})`} series={series} anchor={anchor} fixedStart={fixedStart} color={chartTheme.secondary} unit={strings.lots.cars} />
       <SeriesTable series={series} every={Math.max(1, Math.round(300 / binSeconds))} anchor={anchor} fixedStart={fixedStart} unit={strings.lots.cars} />
     </section>
   );
@@ -48,7 +49,7 @@ export function BarrierChart({ name, barrierId, lanes, startTime, queueInterval,
   return (
     <section aria-label={`${name}: ${strings.barriers.queueTitle}`} className="rounded-lg border border-line p-3">
       <h3 className="text-sm font-semibold">{name}</h3>
-      <Chart title={strings.barriers.queueTitle} series={series} anchor={anchor} fixedStart={fixedStart} color="#E69F00" unit={strings.barriers.cars} />
+      <Chart title={strings.barriers.queueTitle} series={series} anchor={anchor} fixedStart={fixedStart} color={chartTheme.queue} unit={strings.barriers.cars} />
       <SeriesTable series={series} every={Math.max(1, Math.round(300 / queueInterval))} anchor={anchor} fixedStart={fixedStart} unit={strings.barriers.cars} />
     </section>
   );

@@ -1,16 +1,28 @@
 @import "tailwindcss";
-/* Inter, self-hosted (the CSP allows fonts from 'self' only; Vite bundles the files). Latin subset. */
+/* Fonts, self-hosted (the CSP allows fonts from 'self' only; Vite bundles the files). */
 @import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/space-grotesk/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 
 /*
- * Design tokens (redesign 1). Semantic colours are CSS variables, so components say what a colour
- * is for (surface, border, muted text, accent) and light and dark mode change in one place.
- * Tailwind utilities: bg-canvas, bg-surface, bg-raised, border-line, text-fg, text-muted,
- * text-subtle, bg-accent, text-accent, text-ok, text-warn, text-bad.
+ * Design tokens, redesign 2 ("Flow control"). Dark only: light mode was dropped on purpose
+ * (see docs/PROJECT.md, D-082), so the map, the 3D view, the charts and the chrome share one look.
+ *
+ * Semantic names stay the same as redesign 1, so components say what a colour is for:
+ *   bg-canvas, bg-surface, bg-raised, bg-sunken, border-line, border-line-strong,
+ *   text-fg, text-muted, text-subtle, bg-accent / text-accent / text-accent-fg, bg-accent-soft,
+ *   text-ok / bg-ok-soft, text-warn / bg-warn-soft, text-bad / bg-bad-soft, text-info / bg-info-soft.
+ * New in redesign 2:
+ *   accent-2 (violet), accent-3 (magenta), glow, glass;
+ *   the pressure ramp p0..p4 (calm → jam), used for status, charts and the map alike;
+ *   font-display (Space Grotesk), font-mono (JetBrains Mono) for numbers.
+ * Utilities (below): glass, glow-ring, glow-text, bg-grid, bg-flow, text-gradient, hairline,
+ *   eyebrow, pressure-bar, queue-loader. The design brief explains when to use each.
  */
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
 
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
@@ -24,6 +36,9 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-2: var(--accent-2);
+  --color-accent-2-soft: var(--accent-2-soft);
+  --color-accent-3: var(--accent-3);
   --color-ok: var(--ok);
   --color-ok-soft: var(--ok-soft);
   --color-warn: var(--warn);
@@ -33,58 +48,55 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-map: var(--map);
+  --color-glass: var(--glass);
+  --color-p0: var(--p0);
+  --color-p1: var(--p1);
+  --color-p2: var(--p2);
+  --color-p3: var(--p3);
+  --color-p4: var(--p4);
 }
 
 :root {
-  color-scheme: light;
-  --canvas: #f4f5f7;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --sunken: #eef0f3;
-  --line: #e3e6eb;
-  --line-strong: #cdd2da;
-  --fg: #14171c;
-  --muted: #5b6472;
-  --subtle: #8a93a1;
-  --accent: #f59e0b;
-  --accent-fg: #1a1205;
-  --accent-soft: #fef3c7;
-  --ok: #047857;
-  --ok-soft: #d1fae5;
-  --warn: #b45309;
-  --warn-soft: #fef3c7;
-  --bad: #c2410c;
-  --bad-soft: #ffedd5;
-  --info: #0369a1;
-  --info-soft: #e0f2fe;
-  --map: #e6e9ee;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #0b0d11;
-    --surface: #12151b;
-    --raised: #181c23;
-    --sunken: #0e1116;
-    --line: #232832;
-    --line-strong: #323946;
-    --fg: #e8eaee;
-    --muted: #9aa3b2;
-    --subtle: #6b7484;
-    --accent: #fbbf24;
-    --accent-fg: #1a1205;
-    --accent-soft: rgb(251 191 36 / 0.14);
-    --ok: #34d399;
-    --ok-soft: rgb(52 211 153 / 0.12);
-    --warn: #fbbf24;
-    --warn-soft: rgb(251 191 36 / 0.12);
-    --bad: #fb923c;
-    --bad-soft: rgb(251 146 60 / 0.13);
-    --info: #7dd3fc;
-    --info-soft: rgb(125 211 252 / 0.1);
-    --map: #0f1217;
-  }
+  color-scheme: dark;
+  /* Surfaces: near-black navy, lifted in small steps. */
+  --canvas: #05070d;
+  --surface: #0b1020;
+  --raised: #111830;
+  --sunken: #070b16;
+  --line: #1a2440;
+  --line-strong: #2b3a60;
+  --glass: rgb(13 19 38 / 0.72);
+  /* Text: fg 16:1, muted 7.9:1, subtle 5.4:1 on surface (WCAG AA for small text). */
+  --fg: #e6edf7;
+  --muted: #9aa8c2;
+  --subtle: #7a89a6;
+  /* Accents: electric cyan (primary), violet, magenta. */
+  --accent: #22d3ee;
+  --accent-fg: #03141a;
+  --accent-soft: rgb(34 211 238 / 0.12);
+  --accent-2: #a78bfa;
+  --accent-2-soft: rgb(167 139 250 / 0.14);
+  --accent-3: #f472b6;
+  /* Status. */
+  --ok: #34d399;
+  --ok-soft: rgb(52 211 153 / 0.12);
+  --warn: #fbbf24;
+  --warn-soft: rgb(251 191 36 / 0.12);
+  --bad: #fb7185;
+  --bad-soft: rgb(251 113 133 / 0.13);
+  --info: #a5b4fc;
+  --info-soft: rgb(165 180 252 / 0.1);
+  --map: #070b16;
+  /* The pressure ramp: how jammed something is. 0 flowing, 1 busy, 2 filling, 3 queueing, 4 jammed. */
+  --p0: #22d3ee;
+  --p1: #5eead4;
+  --p2: #fbbf24;
+  --p3: #fb923c;
+  --p4: #fb4d7a;
+  --pressure-gradient: linear-gradient(90deg, var(--p0), var(--p1) 25%, var(--p2) 50%, var(--p3) 75%, var(--p4));
+  /* Glow: only on focus, the active tab, the primary button and live status. */
+  --glow: 0 0 0 1px rgb(34 211 238 / 0.45), 0 0 18px -2px rgb(34 211 238 / 0.45);
+  --glow-soft: 0 0 22px -6px rgb(34 211 238 / 0.35);
 }
 
 html,
@@ -96,6 +108,13 @@ body,
 body {
   @apply bg-canvas font-sans text-fg antialiased;
   font-feature-settings: "cv11", "ss01";
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
 }
 
 /* Numbers line up in tables and counters. */
@@ -114,7 +133,11 @@ body {
   outline-offset: 2px;
 }
 
-/* Collapsible inspector sections: hide the default marker, rotate our chevron. */
+::selection {
+  background: rgb(34 211 238 / 0.3);
+}
+
+/* Collapsible sections: hide the default marker, rotate our chevron. */
 details > summary {
   list-style: none;
 }
@@ -129,11 +152,169 @@ input[type="range"] {
   accent-color: var(--accent);
 }
 
+select option,
+select optgroup {
+  background: var(--raised);
+  color: var(--fg);
+}
+
+/* ---- Signature utilities (redesign 2). */
+
+/* Translucent panel for pages. Not over the animating map/3D canvas (blur costs every frame): use `overlay` there. */
+@utility glass {
+  background-color: var(--glass);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid var(--line);
+}
+
+/* The luminous ring for active and focused things. */
+@utility glow-ring {
+  box-shadow: var(--glow);
+}
+
+@utility glow-text {
+  text-shadow: 0 0 14px rgb(34 211 238 / 0.55);
+}
+
+/* A faint blueprint grid: page backgrounds only (not behind dense tables). */
+@utility bg-grid {
+  background-image:
+    linear-gradient(rgb(34 211 238 / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(34 211 238 / 0.045) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: -1px -1px;
+}
+
+/*
+ * Flow lines: streams converging into a gap on the right, the brand motif. Use as a backdrop for
+ * hero areas and empty states (behind content, never under body text).
+ */
+@utility bg-flow {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='160' viewBox='0 0 480 160'%3E%3Cg fill='none' stroke='%2322d3ee' stroke-opacity='0.13' stroke-width='1'%3E%3Cpath d='M0 10 C200 10 300 72 480 78'/%3E%3Cpath d='M0 40 C200 40 300 76 480 79'/%3E%3Cpath d='M0 80 H480'/%3E%3Cpath d='M0 120 C200 120 300 84 480 81'/%3E%3Cpath d='M0 150 C200 150 300 88 480 82'/%3E%3C/g%3E%3Cg fill='%2322d3ee' fill-opacity='0.35'%3E%3Ccircle cx='60' cy='12' r='1.6'/%3E%3Ccircle cx='150' cy='42' r='1.6'/%3E%3Ccircle cx='230' cy='80' r='1.6'/%3E%3Ccircle cx='300' cy='103' r='1.6'/%3E%3Ccircle cx='110' cy='148' r='1.6'/%3E%3C/g%3E%3Cg fill='%23fbbf24' fill-opacity='0.55'%3E%3Ccircle cx='420' cy='79' r='1.8'/%3E%3Ccircle cx='432' cy='80' r='1.8'/%3E%3Ccircle cx='444' cy='80' r='1.8'/%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right center;
+  background-size: cover;
+}
+
+@utility text-gradient {
+  background-image: linear-gradient(90deg, var(--accent), var(--accent-2) 55%, var(--accent-3));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* A 1px luminous top edge for panels and the header. */
+@utility hairline {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgb(34 211 238 / 0.55), rgb(167 139 250 / 0.4), transparent);
+    pointer-events: none;
+  }
+}
+
+/* Section label: mono, small caps-like, quiet. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+/* A thin bar coloured by the pressure ramp; set --u (0..1) to its fill. */
+@utility pressure-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--sunken);
+  overflow: hidden;
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--pressure-gradient);
+    /* The ramp spans the whole track, so a long bar ends hot and a short one stays calm. */
+    clip-path: inset(0 calc((1 - var(--u, 0)) * 100%) 0 0 round 999px);
+  }
+}
+
+/* ---- The queue loader: dots squeeze through a gate, the signature loading/empty animation. */
+@keyframes queue-flow {
+  0% {
+    transform: translate(0, var(--y0)) scale(1);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  55% {
+    transform: translate(calc(var(--w) * 0.55), 0) scale(1);
+    background: var(--p2);
+  }
+  70% {
+    transform: translate(calc(var(--w) * 0.62), 0) scale(1.1);
+    background: var(--p4);
+  }
+  100% {
+    transform: translate(var(--w), 0) scale(0.9);
+    background: var(--p0);
+    opacity: 0;
+  }
+}
+
+.queue-loader {
+  --w: 120px;
+  position: relative;
+  width: var(--w);
+  height: 28px;
+  overflow: hidden;
+}
+.queue-loader::before,
+.queue-loader::after {
+  /* The gate: two posts with a gap. */
+  content: "";
+  position: absolute;
+  left: 62%;
+  width: 2px;
+  height: 10px;
+  background: var(--line-strong);
+  border-radius: 1px;
+}
+.queue-loader::before {
+  top: 0;
+}
+.queue-loader::after {
+  bottom: 0;
+}
+.queue-loader > i {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--p0);
+  animation: queue-flow 2.4s cubic-bezier(0.45, 0, 0.3, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* The loader becomes a still queue at the gate. */
+  .queue-loader > i {
+    animation: none !important;
+    opacity: 1;
+    transform: translate(calc(var(--w) * (0.3 + var(--k, 0) * 0.05)), 0);
+    background: var(--p2);
   }
 }

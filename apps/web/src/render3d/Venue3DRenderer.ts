@@ -10,6 +10,7 @@
  */
 
 import * as THREE from "three";
+import { DARK_THEME } from "../ui/theme.ts";
 import type { BarrierLaneLive, LaneLayout, LaneLive, VehicleLayout } from "@bottleneck/engine";
 import type { Point, Venue } from "@bottleneck/schema";
 import type { DensityFrame, FrameStats } from "../render/VenueRenderer.ts";
@@ -100,7 +101,7 @@ export class Venue3DRenderer {
     // Neutral keeps the lane and state colours true (ACES shifts saturated reds and greens).
     renderer.toneMapping = TONE_MAPPING;
     host.appendChild(canvas);
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const dark = DARK_THEME; // redesign 2 is dark only (D-082)
     const r = new Venue3DRenderer(host, renderer, dark);
     r.setup();
     return r;

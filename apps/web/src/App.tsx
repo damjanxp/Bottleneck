@@ -18,8 +18,8 @@ import { useJobs } from "./ui/useJobs.ts";
 import { useLibrary } from "./ui/useLibrary.ts";
 import { useServer } from "./ui/useServer.ts";
 import type { WorkerRequest, WorkerResponse } from "./workerProtocol.ts";
-import { IconCompare, IconList, IconLog, IconLogo, IconMap, IconPencil, IconShare, InfoTip } from "./ui/icons.tsx";
-import { noticeInfo, noticeWarn, page, select } from "./ui/styles.ts";
+import { IconCode, IconCompare, IconHelp, IconList, IconLog, IconLogo, IconMap, IconPencil, IconServer, IconShare, InfoTip } from "./ui/icons.tsx";
+import { btnIcon, chipOk, navTab, navTabOn, noticeInfo, noticeWarn, page, select } from "./ui/styles.ts";
 
 // Sections other than the simulation load on first use (their own chunks).
 const LibraryView = lazy(() => import("./ui/LibraryView.tsx").then((m) => ({ default: m.LibraryView })));
@@ -56,28 +56,42 @@ function useEngineSelfCheck(): SelfCheckState {
   return state;
 }
 
-function SelfCheckLine() {
+/**
+ * The engine self-check as a small status chip in the header: a dot and two words; the full result
+ * (hash, duration) is its tooltip and accessible name.
+ */
+function SelfCheckChip() {
   const state = useEngineSelfCheck();
   const s = strings.selfCheck;
+  const tone = state.status === "running" ? "bg-subtle animate-pulse" : state.status === "done" && state.result.matches ? "bg-ok shadow-[0_0_8px_var(--ok)]" : "bg-bad shadow-[0_0_8px_var(--bad)]";
+  const short = state.status === "running" ? s.chip.running : state.status === "error" ? s.chip.failed : state.result.matches ? s.chip.match : s.chip.mismatch;
+  const full =
+    state.status === "running"
+      ? `${s.heading}: ${s.running}`
+      : state.status === "error"
+        ? `${s.heading}: ${s.failed}: ${state.message}`
+        : `${s.heading}: ${state.result.matches ? s.match : s.mismatch} · ${state.result.hash.slice(0, 16)} · ${state.result.durationMs.toFixed(0)} ms · engine ${state.result.engineVersion}`;
   return (
-    <p className="text-[11px] leading-snug text-subtle" aria-live="polite">
-      {s.heading}:{" "}
-      {state.status === "running" && s.running}
-      {state.status === "error" && (
-        <span className="font-medium text-bad">
-          ✕ {s.failed}: {state.message}
-        </span>
-      )}
-      {state.status === "done" && (
-        <>
-          <span className={state.result.matches ? "font-medium text-ok" : "font-medium text-bad"}>{state.result.matches ? `✓ ${s.match}` : `✕ ${s.mismatch}`}</span>{" "}
-          <span className="font-mono" title={`${state.result.numbers.toLocaleString("en-GB")} numbers, engine ${state.result.engineVersion}`}>
-            {state.result.hash.slice(0, 16)}… · {state.result.durationMs.toFixed(0)} ms
-          </span>
-        </>
-      )}
-    </p>
+    <span role="status" aria-label={full} title={full} className="hidden items-center gap-1.5 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[10.5px] text-muted md:inline-flex">
+      <span aria-hidden="true" className={`size-1.5 rounded-full ${tone}`} />
+      <span aria-hidden="true">{short}</span>
+    </span>
   );
+}
+
+/**
+ * LANDING HOOK (redesign 2, D-082). The app has two top-level views:
+ *   "landing": the intro page (what Bottleneck does and why); built by the landing-page work;
+ *   "app":     everything below (the header with the sections).
+ * Today initialView() always returns "app". The landing work should:
+ *   1. make initialView() read the address and a localStorage flag (see the design brief),
+ *   2. hold the view in state in App (useState(initialView)), and
+ *   3. render <Landing onEnter={() => setView("app")} /> where App returns null for "landing" below.
+ * Shared-venue links (/v/{id}) must always open "app"; parseRoute in api/route.ts is unchanged.
+ */
+export type AppView = "landing" | "app";
+export function initialView(): AppView {
+  return "app";
 }
 
 type Tab = "simulate" | "scenarios" | "compare" | "scanLogs" | "editor" | "share";
@@ -108,6 +122,7 @@ export function App() {
   const sharedVenue = server.shared.status === "ready" ? server.shared.venue : null;
   const jobs = useJobs(server.client, sharedVenue?.id ?? null, server.access);
 
+  const view = initialView();
   const [tab, setTab] = useState<Tab>("simulate");
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["simulate"]));
   const [venueId, setVenueId] = useState(DEFAULT_VENUE);
@@ -334,66 +349,37 @@ export function App() {
 
   /** A non-simulation section: scrolls on its own, in a centred page. */
   const pageWrap = (t: Tab, child: ReactNode) => (
-    <div hidden={tab !== t} className="h-full overflow-y-auto scroll-thin">
+    <div hidden={tab !== t} className="bg-grid h-full overflow-y-auto scroll-thin">
       <div className={page}>{child}</div>
     </div>
   );
 
+  // LANDING HOOK: see AppView above. Agent 2 replaces this with the landing page.
+  if (view === "landing") return null;
+
   return (
-    <div className="flex h-full flex-col lg:flex-row">
-      {/* Sidebar: brand, sections, engine status. */}
-      <aside className="flex shrink-0 flex-col border-b border-line bg-surface lg:w-56 lg:border-r lg:border-b-0">
-        <div className="flex items-center gap-2.5 px-4 py-3 lg:py-4">
+    <div className="flex h-full flex-col">
+      {/* App shell (redesign 2): one slim bar with the brand, the sections, what is open, and status. */}
+      <header className="hairline relative z-20 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface/90 px-3 py-1.5 sm:px-4">
+        <div className="flex items-center gap-2 pr-1" title={strings.taglineShort}>
           <IconLogo />
-          <div className="min-w-0">
-            <h1 className="text-[15px] leading-tight font-semibold tracking-tight">{strings.appName}</h1>
-            <p className="hidden text-[11px] leading-snug text-subtle lg:block">{strings.taglineShort}</p>
-          </div>
+          <h1 className="font-display text-[15px] leading-none font-semibold tracking-tight">{strings.appName}</h1>
         </div>
-        <nav aria-label={strings.tabs.label} role="tablist" aria-orientation="vertical" className="flex gap-0.5 overflow-x-auto px-2 pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
+        <nav aria-label={strings.tabs.label} role="tablist" className="scroll-thin -my-1 flex min-w-0 gap-0.5 overflow-x-auto py-1">
           {tabs.map((t) => {
             const Icon = TAB_ICON[t];
             const on = tab === t;
             return (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                className={`flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium transition-colors ${on ? "bg-sunken text-fg" : "text-muted hover:bg-sunken/60 hover:text-fg"}`}
-                onClick={() => goTo(t)}
-              >
-                <Icon className={on ? "text-accent" : ""} />
+              <button key={t} type="button" role="tab" aria-selected={on} className={`${navTab} ${on ? navTabOn : ""}`} onClick={() => goTo(t)}>
+                <Icon className={on ? "text-accent" : "opacity-70"} />
                 {strings.tabs[t]}
               </button>
             );
           })}
         </nav>
-        <div className="mt-auto hidden flex-col gap-2 border-t border-line px-4 py-3 lg:flex">
-          {!welcomeOpen && (
-            <button
-              type="button"
-              className="text-left text-[11px] text-subtle underline underline-offset-2 hover:text-fg"
-              onClick={() => {
-                setWelcomeOpen(true);
-                goTo("simulate");
-              }}
-            >
-              {strings.welcome.reopen}
-            </button>
-          )}
-          <SelfCheckLine />
-          {server.status === "available" && <p className="text-[11px] text-subtle">{strings.share.footerServer}</p>}
-          <a className="text-[11px] text-subtle underline underline-offset-2 hover:text-fg" href={strings.footer.sourceUrl}>
-            {strings.footer.source}
-          </a>
-        </div>
-      </aside>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Top bar: what is open. */}
-        <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2">
-          <select aria-label={strings.picker.venue} className={`${select} max-w-[20rem] font-medium`} value={example?.id ?? venueId} onChange={(e) => setVenueId(e.target.value)}>
+        <span aria-hidden="true" className="hidden h-5 w-px bg-line lg:block" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <select aria-label={strings.picker.venue} className={`${select} max-w-[18rem] min-w-0 font-medium`} value={example?.id ?? venueId} onChange={(e) => setVenueId(e.target.value)}>
             {known.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.title}
@@ -409,9 +395,37 @@ export function App() {
               {choice?.description && <InfoTip text={choice.description} />}
             </>
           )}
-          {savedNote && tab === "simulate" && <span className="rounded-full bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-ok">{savedNote}</span>}
-        </header>
-        {hasNotices && <div className="flex flex-col gap-2 border-b border-line px-4 py-2">{notices}</div>}
+          {savedNote && tab === "simulate" && <span className={chipOk}>{savedNote}</span>}
+        </div>
+        <div className="ml-auto flex items-center gap-1">
+          <SelfCheckChip />
+          {server.status === "available" && (
+            <span role="img" aria-label={strings.share.footerServer} title={strings.share.footerServer} className="inline-flex size-8 items-center justify-center text-ok">
+              <IconServer />
+            </span>
+          )}
+          {!welcomeOpen && (
+            <button
+              type="button"
+              aria-label={strings.welcome.reopen}
+              title={strings.welcome.reopen}
+              className={btnIcon}
+              onClick={() => {
+                setWelcomeOpen(true);
+                goTo("simulate");
+              }}
+            >
+              <IconHelp />
+            </button>
+          )}
+          <a className={btnIcon} href={strings.footer.sourceUrl} aria-label={strings.footer.source} title={strings.footer.source}>
+            <IconCode />
+          </a>
+        </div>
+      </header>
+      {hasNotices && <div className="flex flex-col gap-2 border-b border-line bg-surface/60 px-4 py-2">{notices}</div>}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
         <main className="relative min-h-0 flex-1">
           {/* Every visited section stays mounted (hidden when not shown), so its state survives switching. */}

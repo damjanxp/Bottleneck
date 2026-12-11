@@ -7,6 +7,11 @@ export const strings = {
   appName: "Bottleneck",
   tagline: "See where a venue's entrances will jam before the event happens.",
   taglineShort: "Queue and crowd simulator",
+  /** App shell (redesign 2). */
+  shell: {
+    home: "Bottleneck home",
+    serverOn: "Server connected",
+  },
   tabs: {
     label: "Sections",
     simulate: "Simulate",
@@ -295,6 +300,8 @@ export const strings = {
     match: "bit-identical to Node",
     mismatch: "MISMATCH: this browser computed a different result",
     failed: "could not run",
+    /** The header chip (redesign 2); the full sentence is its accessible name and tooltip. */
+    chip: { running: "Engine check", match: "Engine verified", mismatch: "Engine mismatch", failed: "Engine check failed" },
   },
   laneActions: {
     heading: "Change this lane now",

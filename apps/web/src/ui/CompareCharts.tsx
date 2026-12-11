@@ -1,19 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { chartTheme } from "./theme.ts";
 import type { RunResult } from "../batchProtocol.ts";
 import { alignSeries, chartElements, queueSamples, type OverlaySeries } from "../compare/chartData.ts";
 import { formatRelativeClock } from "../sim/format.ts";
 import { strings } from "../strings.ts";
 import { input, labelText } from "./styles.ts";
 
-/** Okabe–Ito colours plus a dash pattern each, so the series differ without colour too. */
-const SERIES_STYLE = [
-  { stroke: "#E69F00", dash: undefined },
-  { stroke: "#0072B2", dash: [8, 4] },
-  { stroke: "#009E73", dash: [2, 3] },
-  { stroke: "#CC79A7", dash: [10, 3, 2, 3] },
-];
+/** Theme colours plus a dash pattern each, so the series differ without colour too. */
+const SERIES_STYLE = chartTheme.series;
 const DASH_WORDS = ["solid", "dashed", "dotted", "dash-dot"];
 
 /** Overlaid lines on a shared time axis (uPlot). Generic: also used for the scan-log arrival curve. */
@@ -25,9 +21,8 @@ export function OverlayChart({ data, labels, anchor, fixedStart, height = 220, u
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-    const axisColor = dark ? "#cbd5e1" : "#334155";
-    const grid = { stroke: dark ? "#334155" : "#e2e8f0", width: 1 };
+    const axisColor = chartTheme.axis;
+    const grid = { stroke: chartTheme.grid, width: 1 };
     const opts: uPlot.Options = {
       width: Math.max(240, el.clientWidth),
       height,

@@ -47,7 +47,7 @@ test("the concert example loads, plays, and the self-check is bit-identical", as
     .poll(async () => (await count("Queuing")) + (await count("Inside")), { message: "people should be queuing or inside", timeout: 40_000 })
     .toBeGreaterThan(0);
 
-  await expect(page.getByText("bit-identical to Node")).toBeVisible();
+  await expect(page.getByRole("status", { name: /bit-identical to Node/ })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   // Invariant 7: the defaults this run uses are listed and labelled "assumed".
