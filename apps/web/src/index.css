@@ -110,11 +110,14 @@ body {
   font-feature-settings: "cv11", "ss01";
 }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-display);
-  letter-spacing: -0.01em;
+/* In the base layer, so utilities (eyebrow, font-mono, …) on a heading win. */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+  }
 }
 
 /* Numbers line up in tables and counters. */
@@ -317,4 +320,20 @@ select optgroup {
     transform: translate(calc(var(--w) * (0.3 + var(--k, 0) * 0.05)), 0);
     background: var(--p2);
   }
+}
+
+/* Compare, Share, Jobs: uPlot legend and cursor on the dark chrome. */
+.chart-host .u-legend {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+.chart-host .u-legend .u-marker {
+  border-radius: 2px;
+}
+.chart-host .u-legend .u-series th {
+  font-weight: 500;
+}
+.chart-host .u-select {
+  background: rgb(34 211 238 / 0.08);
 }
