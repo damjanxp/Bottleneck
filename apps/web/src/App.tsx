@@ -14,11 +14,12 @@ import { strings } from "./strings.ts";
 import type { CompareLeadLine } from "./ui/CompareView.tsx";
 import { SimulationView } from "./ui/SimulationView.tsx";
 import { rememberWelcomeClosed, welcomeDismissed, type WelcomeActions } from "./ui/Welcome.tsx";
+import { APP_HASH, INTRO_HASH, currentView, rememberLandingSeen, type View } from "./landing/view.ts";
 import { useJobs } from "./ui/useJobs.ts";
 import { useLibrary } from "./ui/useLibrary.ts";
 import { useServer } from "./ui/useServer.ts";
 import type { WorkerRequest, WorkerResponse } from "./workerProtocol.ts";
-import { IconCode, IconCompare, IconHelp, IconList, IconLog, IconLogo, IconMap, IconPencil, IconServer, IconShare, InfoTip } from "./ui/icons.tsx";
+import { IconCode, IconCompare, IconHelp, IconList, IconLog, IconLogo, IconMap, IconPencil, IconServer, IconShare, InfoTip, QueueLoader } from "./ui/icons.tsx";
 import { btnIcon, chipOk, navTab, navTabOn, noticeInfo, noticeWarn, page, select } from "./ui/styles.ts";
 
 // Sections other than the simulation load on first use (their own chunks).
@@ -27,6 +28,7 @@ const CompareView = lazy(() => import("./ui/CompareView.tsx").then((m) => ({ def
 const ScanLogView = lazy(() => import("./ui/ScanLogView.tsx").then((m) => ({ default: m.ScanLogView })));
 const ShareView = lazy(() => import("./ui/ShareView.tsx").then((m) => ({ default: m.ShareView })));
 const VenueEditor = lazy(() => import("./ui/VenueEditor.tsx").then((m) => ({ default: m.VenueEditor })));
+const Landing = lazy(() => import("./landing/Landing.tsx").then((m) => ({ default: m.Landing })));
 
 type SelfCheckResult = Extract<WorkerResponse, { type: "selfCheckResult" }>;
 type SelfCheckState = { status: "running" } | { status: "done"; result: SelfCheckResult } | { status: "error"; message: string };
@@ -80,18 +82,16 @@ function SelfCheckChip() {
 }
 
 /**
- * LANDING HOOK (redesign 2, D-082). The app has two top-level views:
- *   "landing": the intro page (what Bottleneck does and why); built by the landing-page work;
+ * Top-level views (redesign 2, D-082):
+ *   "landing": the intro page (what Bottleneck does and why), landing/Landing.tsx, its own chunk;
  *   "app":     everything below (the header with the sections).
- * Today initialView() always returns "app". The landing work should:
- *   1. make initialView() read the address and a localStorage flag (see the design brief),
- *   2. hold the view in state in App (useState(initialView)), and
- *   3. render <Landing onEnter={() => setView("app")} /> where App returns null for "landing" below.
- * Shared-venue links (/v/{id}) must always open "app"; parseRoute in api/route.ts is unchanged.
+ * landing/view.ts decides: the landing page on "/" for a first visit (localStorage
+ * "bottleneck.landing.v1" not "seen") and on "/#intro"; the app on "/#app", on shared-venue links
+ * (/v/{id}) and on any other path. parseRoute in api/route.ts is unchanged (it reads the path only).
  */
-export type AppView = "landing" | "app";
+export type AppView = View;
 export function initialView(): AppView {
-  return "app";
+  return currentView();
 }
 
 type Tab = "simulate" | "scenarios" | "compare" | "scanLogs" | "editor" | "share";
@@ -122,7 +122,30 @@ export function App() {
   const sharedVenue = server.shared.status === "ready" ? server.shared.venue : null;
   const jobs = useJobs(server.client, sharedVenue?.id ?? null, server.access);
 
-  const view = initialView();
+  // Landing page or app (D-082). Back/Forward between /#intro and /#app switch views.
+  const [view, setView] = useState<AppView>(initialView);
+  useEffect(() => {
+    const sync = () => setView(currentView());
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+  useEffect(() => {
+    // A first visit on "/": name the entry #intro, so Back from the app returns to the landing page.
+    if (view === "landing" && window.location.hash === "") window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${INTRO_HASH}`);
+  }, [view]);
+  const enterApp = useCallback(() => {
+    rememberLandingSeen();
+    window.history.pushState(null, "", `/${window.location.search}${APP_HASH}`);
+    setView("app");
+  }, []);
+  const showLanding = useCallback(() => {
+    window.history.pushState(null, "", `/${INTRO_HASH}`);
+    setView("landing");
+  }, []);
   const [tab, setTab] = useState<Tab>("simulate");
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["simulate"]));
   const [venueId, setVenueId] = useState(DEFAULT_VENUE);
@@ -354,17 +377,23 @@ export function App() {
     </div>
   );
 
-  // LANDING HOOK: see AppView above. Agent 2 replaces this with the landing page.
-  if (view === "landing") return null;
+  if (view === "landing")
+    return (
+      <Suspense fallback={<div className="grid h-full place-items-center"><QueueLoader label={strings.controls.loading} /></div>}>
+        <Landing onEnter={enterApp} />
+      </Suspense>
+    );
 
   return (
     <div className="flex h-full flex-col">
       {/* App shell (redesign 2): one slim bar with the brand, the sections, what is open, and status. */}
       <header className="hairline relative z-20 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface/90 px-3 py-1.5 sm:px-4">
-        <div className="flex items-center gap-2 pr-1" title={strings.taglineShort}>
-          <IconLogo />
-          <h1 className="font-display text-[15px] leading-none font-semibold tracking-tight">{strings.appName}</h1>
-        </div>
+        <h1 className="font-display text-[15px] leading-none font-semibold tracking-tight">
+          <button type="button" className="-mx-1 flex items-center gap-2 rounded-md px-1 py-1 hover:text-accent" onClick={showLanding} title={`${strings.taglineShort} · ${strings.shell.home}`} aria-label={strings.shell.home}>
+            <IconLogo />
+            <span aria-hidden="true">{strings.appName}</span>
+          </button>
+        </h1>
         <nav aria-label={strings.tabs.label} role="tablist" className="scroll-thin -my-1 flex min-w-0 gap-0.5 overflow-x-auto py-1">
           {tabs.map((t) => {
             const Icon = TAB_ICON[t];

@@ -12,7 +12,10 @@ export interface WelcomeActions {
   onClose(): void;
 }
 
-/** First-visit tour (Phase 6, D-077): three steps, each a button that does it. */
+/**
+ * First-visit tour (Phase 6, D-077): three one-line steps, each a button that does it. Slimmed in
+ * redesign 2 (D-082): the landing page explains what Bottleneck is, the tour only says what to try.
+ */
 export function Welcome({ actions, onPeak, peakReady }: { actions: WelcomeActions; onPeak(): void; peakReady: boolean }) {
   // After step 1 the card shrinks to one line, so it does not hide the queue it points at.
   const [compact, setCompact] = useState(false);
@@ -36,12 +39,12 @@ export function Welcome({ actions, onPeak, peakReady }: { actions: WelcomeAction
         </button>
       </section>
     );
-  const step =(n: number, text: string, button: string, onClick: () => void, disabled = false) => (
+  const step = (n: number, text: string, button: string, onClick: () => void, disabled = false) => (
     <li className="flex items-start gap-2.5">
-      <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-bold text-black" aria-hidden="true">
+      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-accent/40 bg-accent-soft font-mono text-[10.5px] font-semibold text-accent" aria-hidden="true">
         {n}
       </span>
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="text-sm text-muted">{text}</p>
         <button type="button" className={btnSmall} onClick={onClick} disabled={disabled}>
           {button}
@@ -50,17 +53,16 @@ export function Welcome({ actions, onPeak, peakReady }: { actions: WelcomeAction
     </li>
   );
   return (
-    <section className={`${overlay} pointer-events-auto w-full max-w-md p-4`} aria-labelledby="welcome-heading" data-testid="welcome">
+    <section className={`${overlay} pointer-events-auto hairline w-full max-w-md p-4`} aria-labelledby="welcome-heading" data-testid="welcome">
       <div className="flex items-start justify-between gap-3">
-        <h2 id="welcome-heading" className="text-base font-semibold">
+        <h2 id="welcome-heading" className="font-display text-sm font-semibold tracking-tight">
           {W.heading}
         </h2>
         <button type="button" className={`${btnGhost} -mt-1 -mr-1 h-7 px-2 text-xs`} onClick={actions.onClose}>
           {W.close}
         </button>
       </div>
-      <p className="mt-1 text-sm text-muted">{W.intro}</p>
-      <ol className="mt-3 flex flex-col gap-3">
+      <ol className="mt-3 flex flex-col gap-2.5">
         {step(
           1,
           W.step1,

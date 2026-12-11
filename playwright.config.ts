@@ -14,7 +14,19 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : [["list"]],
-  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    trace: "retain-on-failure",
+    // Every spec opens "/" and expects the app, so the landing page (D-082) counts as already seen.
+    // landing.spec.ts clears this to test a first visit.
+    storageState: {
+      cookies: [],
+      origins: [`http://localhost:${PORT}`, ...(process.env.E2E_STACK_URL ? [new URL(process.env.E2E_STACK_URL).origin] : [])].map((origin) => ({
+        origin,
+        localStorage: [{ name: "bottleneck.landing.v1", value: "seen" }],
+      })),
+    },
+  },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   // Against the full stack (E2E_STACK_URL, stack.spec.ts) Caddy serves the app, so no local server.
   webServer: process.env.E2E_STACK_URL
