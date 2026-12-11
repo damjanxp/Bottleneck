@@ -17,10 +17,10 @@ import type { LoadedInfo, MetricsSummary, StatsMessage } from "../workerProtocol
 import { browserStore, loadVenueImage } from "../library/venueImages.ts";
 import { downloadText } from "./browserFiles.ts";
 import { Legend } from "./Legend.tsx";
-import { CapacityTable, ClockDisplay, Headlines, LaneTable, ParametersList, Section, StateCounts, WorstLane, type ClockInfo } from "./Panels.tsx";
+import { CapacityTable, ClockDisplay, Headlines, LaneTable, ManualBadge, ParametersList, Section, StateCounts, WorstLane, cardBase, type ClockInfo } from "./Panels.tsx";
 import { BarrierTable, CarCounts, LotTable, ParkingHeadlineCard } from "./ParkingPanels.tsx";
-import { IconEyeOff, IconExit, IconFit, IconLayers, IconPause, IconPeak, IconPlay, IconRestart, IconStep } from "./icons.tsx";
-import { btn, btnGhost, btnIcon, btnPrimary, btnSmall, card, cardHint, cardTitle, overlay, select } from "./styles.ts";
+import { IconEyeOff, IconExit, IconFit, IconLayers, IconPause, IconPeak, IconPlay, IconRestart, IconStep, InfoTip, QueueLoader } from "./icons.tsx";
+import { btn, btnGhost, btnIcon, btnPrimary, btnSmall, cardTitle, chipWarn, overlay, segment, segmented, segmentOn, select } from "./styles.ts";
 import { Welcome, type WelcomeActions } from "./Welcome.tsx";
 
 const LaneCharts = lazy(() => import("./LaneCharts.tsx").then((m) => ({ default: m.LaneCharts })));
@@ -71,6 +71,40 @@ interface WorkingCopy {
 }
 
 const CAMERA_PRESETS: readonly CameraPresetName[] = ["overview", "top", "worstQueue"];
+
+/** Small local icons (same style as icons.tsx) for the camera presets and closing a panel. */
+function Glyph({ children }: { children: React.ReactNode }) {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {children}
+    </svg>
+  );
+}
+const IconOverview = () => (
+  <Glyph>
+    <path d="M12 3l9 4.5v9L12 21l-9-4.5v-9z" />
+    <path d="M3 7.5l9 4.5 9-4.5M12 12v9" />
+  </Glyph>
+);
+const IconTop = () => (
+  <Glyph>
+    <rect x="4" y="4" width="16" height="16" rx="2" />
+    <path d="M4 12h16M12 4v16" />
+  </Glyph>
+);
+const IconWorstQueue = () => (
+  <Glyph>
+    <circle cx="12" cy="12" r="7" />
+    <circle cx="12" cy="12" r="2.5" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+  </Glyph>
+);
+const IconClose = () => (
+  <Glyph>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </Glyph>
+);
+const PRESET_ICONS: Record<CameraPresetName, () => React.JSX.Element> = { overview: IconOverview, top: IconTop, worstQueue: IconWorstQueue };
 
 export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun, welcome = null }: SimulationViewProps) {
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
@@ -372,17 +406,28 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
   const playDisabled = !loaded || done || seek !== null;
   const stepDisabled = !loaded || playing || done || seek !== null;
 
+  const sep = <span className="mx-0.5 h-5 w-px shrink-0 bg-line" aria-hidden="true" />;
+
   return (
     <div className="flex h-full flex-col lg:flex-row">
       {/* The map fills the stage; controls float over it (map-first, like kepler.gl or a video player). */}
       <section className="relative min-h-[460px] min-w-0 flex-1 overflow-hidden bg-map lg:min-h-0" aria-label={strings.controls.stage}>
         {showMap ? (
           <div ref={hostRef} className="absolute inset-0">
-            {!loaded && <p className="absolute inset-0 grid place-items-center text-sm text-subtle">{strings.controls.loading}</p>}
+            {!loaded && (
+              <div className="absolute inset-0 grid place-items-center">
+                <div className="flex flex-col items-center gap-3">
+                  <QueueLoader label={strings.controls.loading} />
+                  <p className="eyebrow" aria-hidden="true">
+                    {strings.controls.loading}
+                  </p>
+                </div>
+              </div>
+            )}
             {perf && <PerfOverlay controller={controllerRef} renderer={rendererRef} stats={stats} agentCount={loaded?.agentCount ?? 0} />}
           </div>
         ) : (
-          <div className="absolute inset-0 grid place-items-center p-6 text-center">
+          <div className="bg-flow absolute inset-0 grid place-items-center p-6 text-center">
             <div className="flex max-w-sm flex-col items-center gap-3">
               <p className="text-sm text-muted">{strings.controls.mapHiddenNote}</p>
               <button type="button" className={btn} onClick={() => setShowMap(true)}>
@@ -394,39 +439,49 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
 
         {/* Top left: the event clock. */}
         <div className={`${overlay} absolute top-3 left-3 px-3.5 py-2`}>
-          <ClockDisplay time={scrub ?? time} clock={clock} phase={phase} />
+          <ClockDisplay time={scrub ?? time} clock={clock} phase={phase} live={playing} />
         </div>
 
-        {/* Top right: map tools. */}
-        <div className={`${overlay} absolute top-3 right-3 flex items-center gap-0.5 p-1`}>
-          <button type="button" className={`${btnGhost} ${heatmap ? "bg-accent-soft text-fg" : ""}`} aria-pressed={heatmap} onClick={() => setHeatmap((v) => !v)} title={strings.controls.heatmap}>
+        {/* Top right: map tools. Camera presets only in 3D, as icons. */}
+        <div className={`${overlay} absolute top-3 right-3 flex items-center gap-1 p-1`}>
+          <button type="button" className={`${btnGhost} h-7 px-2 text-xs ${heatmap ? "bg-accent-soft text-accent" : ""}`} aria-pressed={heatmap} onClick={() => setHeatmap((v) => !v)} title={strings.controls.heatmap}>
             <IconLayers />
             <span className="hidden sm:inline">{strings.controls.heatmapShort}</span>
           </button>
           {showMap && (
-            <div className="flex rounded-md bg-sunken p-0.5" role="group" aria-label={strings.controls.view3d.mode}>
+            <div className={segmented} role="group" aria-label={strings.controls.view3d.mode}>
               {(["3d", "2d"] as const).map((m) => (
-                <button key={m} type="button" aria-pressed={mapMode === m} onClick={() => chooseMapMode(m)} className={`h-7 rounded px-2 text-xs font-semibold ${mapMode === m ? "bg-surface text-fg shadow-sm" : "text-muted hover:text-fg"}`} title={strings.controls.view3d.modeHint[m]}>
+                <button key={m} type="button" aria-pressed={mapMode === m} onClick={() => chooseMapMode(m)} className={`${segment} font-mono font-semibold ${mapMode === m ? segmentOn : ""}`} title={strings.controls.view3d.modeHint[m]}>
                   {strings.controls.view3d.modes[m]}
                 </button>
               ))}
             </div>
           )}
-          {showMap && mapMode === "3d" &&
-            CAMERA_PRESETS.map((p) => (
-              <button key={p} type="button" className={`${btnGhost} h-8 px-2 text-xs`} onClick={() => goToPreset(p)} title={strings.controls.view3d.presetHint[p]}>
-                {strings.controls.view3d.presets[p]}
-              </button>
-            ))}
-          {showMap && (
-            <button type="button" className={btnIcon} onClick={() => rendererRef.current?.fit()} aria-label={strings.controls.fit} title={strings.controls.fit}>
-              <IconFit />
-            </button>
+          {showMap && mapMode === "3d" && (
+            <>
+              {sep}
+              <div className="flex items-center" role="group" aria-label={strings.controls.camera}>
+                {CAMERA_PRESETS.map((p) => {
+                  const Icon = PRESET_ICONS[p];
+                  return (
+                    <button key={p} type="button" className={`${btnIcon} size-7`} onClick={() => goToPreset(p)} aria-label={strings.controls.view3d.presets[p]} title={`${strings.controls.view3d.presets[p]}: ${strings.controls.view3d.presetHint[p]}`}>
+                      <Icon />
+                    </button>
+                  );
+                })}
+              </div>
+            </>
           )}
           {showMap && (
-            <button type="button" className={btnIcon} onClick={() => setShowMap(false)} aria-label={strings.controls.hideMap} title={strings.controls.hideMap}>
-              <IconEyeOff />
-            </button>
+            <>
+              {sep}
+              <button type="button" className={`${btnIcon} size-7`} onClick={() => rendererRef.current?.fit()} aria-label={strings.controls.fit} title={strings.controls.fit}>
+                <IconFit />
+              </button>
+              <button type="button" className={`${btnIcon} size-7`} onClick={() => setShowMap(false)} aria-label={strings.controls.hideMap} title={strings.controls.hideMap}>
+                <IconEyeOff />
+              </button>
+            </>
           )}
         </div>
 
@@ -435,9 +490,8 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
           {welcome && <Welcome actions={welcome} peakReady={!!loaded && seek === null} onPeak={() => loaded && controllerRef.current?.seek(loaded.peakStart)} />}
           {working && (
             <div className={`${overlay} pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-2 text-sm`} role="status">
-              <span className="font-medium">
-                {strings.working.heading}: {strings.working.events(working.added)}
-              </span>
+              <span className={chipWarn}>{strings.working.unsaved}</span>
+              <span className="font-medium">{strings.working.events(working.added)}</span>
               {ownScenario && (
                 <button type="button" className={btnSmall} onClick={() => onSaveWorking(working.scenario, true)}>
                   {strings.working.saveOver}
@@ -461,15 +515,16 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
               >
                 {strings.working.compare}
               </button>
-              <button type="button" className={btnSmall} onClick={discardWorking} disabled={seek !== null}>
+              <button type="button" className={`${btnGhost} h-6 px-2 text-xs`} onClick={discardWorking} disabled={seek !== null}>
                 {strings.working.discard}
               </button>
             </div>
           )}
           {reducedMotion && !playing && time === loaded?.startTime && <p className={`${overlay} px-3 py-2 text-sm text-muted`}>{strings.controls.reducedMotion}</p>}
           {statusNote && (
-            <p className={`${overlay} px-3 py-2 text-sm font-medium`} role="status">
-              <span className="text-ok">●</span> {strings.controls.finished}: {statusNote}
+            <p className={`${overlay} flex items-center gap-2 px-3 py-2 text-sm font-medium`} role="status">
+              <span className="size-2 rounded-full bg-ok" aria-hidden="true" />
+              {strings.controls.finished}: {statusNote}
             </p>
           )}
           {error && (
@@ -479,10 +534,10 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
           )}
         </div>
 
-        {/* Bottom: the legend, then the playback bar. */}
-        <div className="absolute right-3 bottom-3 left-3 flex flex-col gap-2">
-          <div className={`${overlay} flex flex-col gap-2 px-3 py-2.5`}>
-            <div className="flex flex-wrap items-center gap-1.5">
+        {/* Bottom: the playback bar. */}
+        <div className="absolute right-3 bottom-3 left-3">
+          <div className={`${overlay} flex flex-col gap-2 px-3 py-2.5`} role="group" aria-label={strings.controls.transport}>
+            <div className="flex flex-wrap items-center gap-1">
               <button type="button" className={`${btnPrimary} w-[5.5rem]`} onClick={onPlayPause} disabled={playDisabled}>
                 {playing ? <IconPause /> : <IconPlay />}
                 {playing ? strings.controls.pause : strings.controls.play}
@@ -490,19 +545,19 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.step(STEP_TICKS)} disabled={stepDisabled} aria-label={strings.controls.step} title={strings.controls.stepHint}>
                 <IconStep />
               </button>
-              <button type="button" className={btnGhost} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} title={strings.controls.plusMinuteHint}>
-                {strings.controls.plusMinute}
+              <button type="button" className={`${btnIcon} font-mono text-[11px] font-semibold`} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} aria-label={strings.controls.plusMinute} title={strings.controls.plusMinuteHint}>
+                +1m
               </button>
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.restart()} disabled={!loaded} aria-label={strings.controls.restart} title={strings.controls.restart}>
                 <IconRestart />
               </button>
-              <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
-              <button type="button" className={btn} onClick={() => loaded && controllerRef.current?.seek(loaded.peakStart)} disabled={!loaded || seek !== null} title={strings.controls.jumpToPeakHint}>
+              {sep}
+              <button type="button" className={btnGhost} onClick={() => loaded && controllerRef.current?.seek(loaded.peakStart)} disabled={!loaded || seek !== null} title={strings.controls.jumpToPeakHint}>
                 <IconPeak />
                 {strings.controls.jumpToPeak}
               </button>
               {loaded?.departurePeakStart !== null && loaded?.departurePeakStart !== undefined && (
-                <button type="button" className={btn} onClick={() => loaded.departurePeakStart !== null && controllerRef.current?.seek(loaded.departurePeakStart)} disabled={seek !== null} title={strings.controls.jumpToDeparturesHint}>
+                <button type="button" className={btnGhost} onClick={() => loaded.departurePeakStart !== null && controllerRef.current?.seek(loaded.departurePeakStart)} disabled={seek !== null} title={strings.controls.jumpToDeparturesHint}>
                   <IconExit />
                   {strings.controls.jumpToDepartures}
                 </button>
@@ -512,18 +567,13 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   {strings.runActions.runToEnd}
                 </button>
               )}
-              <div className="ml-auto flex items-center gap-1.5">
-                <span className="text-xs text-subtle" aria-hidden="true">
-                  {strings.controls.speed}
-                </span>
-                <select aria-label={strings.controls.speed} className={`${select} h-7 px-1.5 text-xs`} value={speed} onChange={(e) => onSpeed(Number(e.target.value))}>
-                  {SPEEDS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}×
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select aria-label={strings.controls.speed} title={strings.controls.speed} className={`${select} ml-auto h-7 px-1.5 font-mono text-xs`} value={speed} onChange={(e) => onSpeed(Number(e.target.value))}>
+                {SPEEDS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}×
+                  </option>
+                ))}
+              </select>
             </div>
             {loaded && (
               <div className="flex items-center gap-3">
@@ -537,16 +587,20 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   step={30}
                   value={scrub ?? seek?.target ?? time}
                   onChange={(e) => onScrub(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer"
+                  className="h-1.5 w-full cursor-pointer accent-accent"
                 />
                 <span className="w-14 shrink-0 text-right font-mono text-[11px] text-subtle tabular">{formatRelativeClock(loaded.endTime, clock.anchor, clock.fixedStart)}</span>
               </div>
             )}
             {seek && (
               <div className="flex items-center gap-2 text-xs text-muted" role="status">
-                <progress className="h-1.5 flex-1 accent-amber-500" max={1} value={seek.fraction} />
+                <progress
+                  className="h-1 flex-1 appearance-none overflow-hidden rounded-full [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-sunken [&::-webkit-progress-value]:bg-accent"
+                  max={1}
+                  value={seek.fraction}
+                />
                 <span>{applyingSeek === seek.seekId ? strings.laneActions.applying : strings.controls.seeking}</span>
-                <button type="button" className="font-medium underline underline-offset-2" onClick={() => controllerRef.current?.cancelSeek()}>
+                <button type="button" className={`${btnGhost} h-6 px-2 text-xs`} onClick={() => controllerRef.current?.cancelSeek()}>
                   {strings.controls.cancel}
                 </button>
               </div>
@@ -555,62 +609,59 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
         </div>
       </section>
 
-      {/* Inspector: the answer first, details below. */}
-      <aside className="flex min-h-0 w-full shrink-0 flex-col gap-3 overflow-y-auto border-line bg-canvas p-3 scroll-thin lg:w-[384px] lg:border-l [&>*]:shrink-0">
-        {parkingHeads && <ParkingHeadlineCard h={parkingHeads} names={names} clock={clock} />}
-        {heads.length > 0 && <Headlines items={heads} clock={clock} />}
+      {/* Inspector: the answer first (KPIs, worst lane), details below, explanations collapsed. */}
+      <aside className="flex min-h-0 w-full shrink-0 flex-col gap-2.5 overflow-y-auto border-line bg-canvas p-3 scroll-thin lg:w-[384px] lg:border-l [&>*]:shrink-0">
+        {parkingHeads && <ParkingHeadlineCard h={parkingHeads} names={names} clock={clock} hero={heads.length === 0} />}
+        {heads.length > 0 && <Headlines items={heads} clock={clock} total={loaded?.agentCount ?? 0} />}
         <WorstLane name={worst ? (laneNames.get(worst.laneId) ?? null) : null} queue={worst?.queueLength ?? 0} onAddLane={worstElement ? () => onAddLane(worstElement) : undefined} addDisabled={busy} />
         {selectedLayout && (
-          <section className={`${card} border-info/40 p-3 text-sm`} aria-labelledby="lane-actions-heading">
-            <h2 id="lane-actions-heading" className={cardTitle}>
-              {strings.laneActions.heading}: {laneNames.get(selectedLayout.laneId)}
-            </h2>
-            {selectedLayout.manual ? (
-              <p className={cardHint}>{strings.laneActions.manual}</p>
-            ) : (
-              <>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {selectedLive?.failed ? (
-                    <button type="button" className={btnSmall} onClick={() => onLaneEvent("laneReopen", selectedLayout.laneId)} disabled={busy || done}>
-                      {strings.laneActions.reopen}
-                    </button>
-                  ) : (
-                    <button type="button" className={btnSmall} onClick={() => onLaneEvent("laneFail", selectedLayout.laneId)} disabled={busy || done}>
-                      {strings.laneActions.fail}
-                    </button>
-                  )}
-                </div>
-                <p className={cardHint}>{strings.laneActions.intro}</p>
-              </>
+          <section className={`${cardBase} border-accent/40 p-3.5`} aria-labelledby="lane-actions-heading">
+            <div className="flex items-center gap-2">
+              <h2 id="lane-actions-heading" className={`${cardTitle} min-w-0 flex-1 truncate`}>
+                {laneNames.get(selectedLayout.laneId)}
+                {selectedLayout.manual && <ManualBadge />}
+              </h2>
+              {!selectedLayout.manual &&
+                (selectedLive?.failed ? (
+                  <button type="button" className={btnSmall} onClick={() => onLaneEvent("laneReopen", selectedLayout.laneId)} disabled={busy || done}>
+                    {strings.laneActions.reopen}
+                  </button>
+                ) : (
+                  <button type="button" className={btnSmall} onClick={() => onLaneEvent("laneFail", selectedLayout.laneId)} disabled={busy || done}>
+                    {strings.laneActions.fail}
+                  </button>
+                ))}
+              <InfoTip text={selectedLayout.manual ? strings.laneActions.manual : strings.laneActions.intro} />
+              <button type="button" className={`${btnIcon} size-6`} onClick={() => setSelectedLane(null)} aria-label={strings.charts.close} title={strings.charts.close}>
+                <IconClose />
+              </button>
+            </div>
+            {selectedReport && loaded && (
+              <Suspense fallback={<QueueLoader label={strings.charts.loading} className="mt-3" />}>
+                <LaneCharts
+                  report={selectedReport}
+                  startTime={loaded.startTime}
+                  queueInterval={loaded.parameters.queueSampleInterval}
+                  binSeconds={loaded.parameters.throughputBin}
+                  anchor={clock.anchor}
+                  fixedStart={clock.fixedStart}
+                />
+              </Suspense>
             )}
           </section>
-        )}
-        {selectedReport && loaded && (
-          <Suspense fallback={<p className="text-xs text-subtle">{strings.charts.loading}</p>}>
-            <LaneCharts
-              name={laneNames.get(selectedReport.laneId) ?? ""}
-              report={selectedReport}
-              startTime={loaded.startTime}
-              queueInterval={loaded.parameters.queueSampleInterval}
-              binSeconds={loaded.parameters.throughputBin}
-              anchor={clock.anchor}
-              fixedStart={clock.fixedStart}
-              onClose={() => setSelectedLane(null)}
-            />
-          </Suspense>
         )}
         {metrics && metrics.elements.length > 0 && <CapacityTable elements={metrics.elements} names={names} clock={clock} onAddLane={onAddLane} addDisabled={busy} />}
         {loaded && stats && <LaneTable lanes={loaded.lanes} states={stats.lanes} names={laneNames} selected={selectedLane} onSelect={(id) => setSelectedLane((cur) => (cur === id ? null : id))} />}
         {layout && stats && <CarCounts counts={stats.carCounts} />}
         {layout && stats && <LotTable rows={lots} onClose={onLotClose} closeDisabled={busy || done} onCharts={(id) => setLotChart((cur) => (cur === id ? null : id))} chartsFor={lotChart} />}
         {lotChartReport && loaded && (
-          <Suspense fallback={<p className="text-xs text-subtle">{strings.charts.loading}</p>}>
+          <Suspense fallback={<QueueLoader label={strings.charts.loading} />}>
             <LotChart name={names(lotChartReport.lotId)} report={lotChartReport} startTime={loaded.startTime} binSeconds={loaded.parameters.throughputBin} anchor={clock.anchor} fixedStart={clock.fixedStart} />
           </Suspense>
         )}
         {layout && stats && <BarrierTable rows={barriers} clock={clock} onCharts={(id) => setBarrierChart((cur) => (cur === id ? null : id))} chartsFor={barrierChart} />}
         {barrierChart && metrics?.parking && loaded && (
-          <Suspense fallback={<p className="text-xs text-subtle">{strings.charts.loading}</p>}>
+          <Suspense fallback={<QueueLoader label={strings.charts.loading} />}>
             <BarrierChart name={names(barrierChart)} barrierId={barrierChart} lanes={metrics.parking.barrierLanes} startTime={loaded.startTime} queueInterval={loaded.parameters.queueSampleInterval} anchor={clock.anchor} fixedStart={clock.fixedStart} />
           </Suspense>
         )}
@@ -621,11 +672,8 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
         </Section>
 
         {/* This run: batch over seeds, scan-log export, saving to the server. */}
-        <section className={`${card} p-3`} aria-labelledby="run-actions-heading">
-          <h2 id="run-actions-heading" className={cardTitle}>
-            {strings.runActions.heading}
-          </h2>
-          <div className="mt-2 flex flex-wrap gap-2">
+        <Section id="run-actions-heading" title={strings.runActions.heading} collapsible defaultOpen={false}>
+          <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSmall} onClick={() => onCompare([{ key: "adhoc:current", label: effectiveLabel, scenario: effective }], 5)} title={strings.runActions.batchHint}>
               {strings.runActions.batch}
             </button>
@@ -638,13 +686,13 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
               </button>
             )}
           </div>
-          {!done && <p className={cardHint}>{strings.runActions.runToEndFirst}</p>}
+          {!done && <p className="mt-2 text-xs text-muted">{strings.runActions.runToEndFirst}</p>}
           {runSaved && (
             <p className={`mt-2 text-xs ${runSaved.ok ? "text-ok" : "text-bad"}`} role={runSaved.ok ? "status" : "alert"}>
               {runSaved.text}
             </p>
           )}
-        </section>
+        </Section>
         {paramRows.length > 0 && <ParametersList rows={paramRows} />}
         {venue.attribution && <p className="px-1 text-[11px] text-subtle">{venue.attribution}</p>}
         {!showMap && perf && <PerfOverlay controller={controllerRef} renderer={rendererRef} stats={stats} agentCount={loaded?.agentCount ?? 0} />}
@@ -663,7 +711,7 @@ function PerfOverlay({ controller, renderer, stats, agentCount }: { controller: 
   const P = strings.perf;
   const ms = (v: number | undefined) => (v === undefined ? "–" : v.toFixed(1));
   return (
-    <div className="pointer-events-none absolute top-16 right-3 rounded-md bg-black/75 px-3 py-2 font-mono text-xs text-white" aria-label={P.heading}>
+    <div className={`${overlay} pointer-events-none absolute top-16 right-3 px-3 py-2 font-mono text-[11px] text-muted tabular`} aria-label={P.heading}>
       <div>
         {P.agents}: {formatCount(agentCount)}
       </div>

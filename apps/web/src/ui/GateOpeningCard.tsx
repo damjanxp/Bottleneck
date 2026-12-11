@@ -5,7 +5,8 @@ import { RunPool } from "../compare/runPool.ts";
 import { venueById } from "../library/catalog.ts";
 import { formatPercent, formatWallClock } from "../sim/format.ts";
 import { strings } from "../strings.ts";
-import { btnPrimary, card, input, labelText } from "./styles.ts";
+import { IconChevron, InfoTip, QueueLoader } from "./icons.tsx";
+import { btn, cardTitle, details, detailsSummary, panel, select, th } from "./styles.ts";
 
 const G = strings.compare.gate;
 
@@ -87,15 +88,15 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
   const lateShare = shown[0]?.late ?? 0;
 
   return (
-    <section className={`${card} border-accent/40`} aria-labelledby="gate-opening-heading" data-testid="gate-opening">
-      <h2 id="gate-opening-heading" className="text-base font-semibold">
-        {G.heading}
-      </h2>
-      <p className="mt-1 text-xs text-muted">{G.intro}</p>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <label className={labelText}>
+    <section className={panel} aria-labelledby="gate-opening-heading" data-testid="gate-opening">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 id="gate-opening-heading" className={`${cardTitle} flex items-center gap-1.5 text-base`}>
+          {G.heading}
+          <InfoTip text={G.intro} />
+        </h2>
+        <label className="ml-auto flex items-center gap-2 text-xs text-muted">
           {G.target}
-          <select className={input} value={target} onChange={(e) => setTarget(Number(e.target.value))} aria-label={G.target}>
+          <select className={`${select} h-7 font-mono text-xs`} value={target} onChange={(e) => setTarget(Number(e.target.value))} aria-label={G.target}>
             {GATE_TARGETS.map((t) => (
               <option key={t} value={t}>
                 {formatPercent(t)}
@@ -103,15 +104,16 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
             ))}
           </select>
         </label>
-        <button type="button" className={btnPrimary} onClick={start} disabled={search?.running === true}>
+        <button type="button" className={btn} onClick={start} disabled={search?.running === true}>
           {G.find}
         </button>
-        {search?.running && (
-          <span className="text-sm text-muted" role="status">
-            {G.running(search.runs)}
-          </span>
-        )}
       </div>
+      {search?.running && (
+        <div className="mt-3 flex items-center gap-3 text-sm text-muted" role="status">
+          <QueueLoader />
+          {G.running(search.runs)}
+        </div>
+      )}
       {finished && search && (
         <div className="mt-3 flex flex-col gap-2">
           <ul className="flex flex-col gap-1" aria-live="polite">
@@ -121,28 +123,34 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
               if (latest === null) {
                 const best = Math.max(...points.map((p) => p.share));
                 return (
-                  <li key={entry.key} className="rounded-lg bg-bad-soft px-2.5 py-1.5 text-sm font-medium" data-testid="gate-answer">
+                  <li key={entry.key} className="rounded-lg border border-bad/30 bg-bad-soft px-3 py-2 text-sm font-medium" data-testid="gate-answer">
                     {G.never(entry.label, formatPercent(best, 1))}
                   </li>
                 );
               }
               const clock = formatWallClock(s.timeline.referenceClock, (s.timeline.eventStart as number) - latest * 60);
               return (
-                <li key={entry.key} className="rounded-lg bg-ok-soft px-2.5 py-1.5 text-sm font-semibold" data-testid="gate-answer">
+                <li key={entry.key} className="rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 font-display text-[15px] font-semibold" data-testid="gate-answer">
                   {G.answer(entry.label, formatMinutes(latest), clock)}
                 </li>
               );
             })}
           </ul>
-          {lateShare > 0 && <p className="text-xs text-subtle">{G.latecomers(formatPercent(lateShare, 1))}</p>}
-          <details>
-            <summary className="cursor-pointer text-xs text-subtle">{G.tableLabel}</summary>
-            <table className="mt-1 w-full text-left text-xs tabular-nums" aria-label={G.tableLabel}>
-              <thead className="text-subtle">
+          {lateShare > 0 && <p className="text-xs text-muted">{G.latecomers(formatPercent(lateShare, 1))}</p>}
+          <details className={details}>
+            <summary className={detailsSummary}>
+              <IconChevron className="chevron transition-transform duration-200" width={12} height={12} />
+              {G.tableLabel}
+              <span className="ml-auto inline-flex" onClick={(e) => e.preventDefault()}>
+                <InfoTip text={G.stopNote} />
+              </span>
+            </summary>
+            <table className="mx-3 mb-2 w-[calc(100%-1.5rem)] text-left text-xs tabular-nums" aria-label={G.tableLabel}>
+              <thead>
                 <tr>
-                  <th className="py-1 pr-2 font-normal">{G.opening}</th>
+                  <th className={th}>{G.opening}</th>
                   {shown.map(({ entry }) => (
-                    <th key={entry.key} className="py-1 pr-2 text-right font-normal">
+                    <th key={entry.key} className={`${th} text-right`}>
                       {entry.label}
                     </th>
                   ))}
@@ -150,7 +158,7 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
               </thead>
               <tbody>
                 {GATE_CANDIDATES.map((m) => (
-                  <tr key={m} className="border-t border-line">
+                  <tr key={m} className="border-t border-line/60">
                     <td className="py-0.5 pr-2">{formatMinutes(m)}</td>
                     {shown.map(({ entry, points }) => {
                       const p = points.find((q) => q.minutes === m);
@@ -164,7 +172,6 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
                 ))}
               </tbody>
             </table>
-            <p className="mt-1 text-xs text-subtle">{G.stopNote}</p>
           </details>
         </div>
       )}
