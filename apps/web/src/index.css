@@ -358,3 +358,9 @@ select optgroup {
     animation: none;
   }
 }
+
+/* The landing page keeps its original eyebrow size (D-083: the landing page is unchanged). */
+[data-testid="landing"] .eyebrow {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+}
