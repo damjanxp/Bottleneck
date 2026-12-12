@@ -12,7 +12,7 @@ import type { MetricsSummary } from "../workerProtocol.ts";
 
 export type MeasureKey = "stillOutside" | "onSite" | "notArrived" | "p95PeakWait" | "meanWait" | "p95Wait" | "shareInside";
 /** "flag" is 1 (yes) or 0 (no) per run; a batch shows the share of seeds where it happened. */
-export type MeasureUnit = "people" | "duration" | "share" | "cars" | "metres" | "flag";
+export type MeasureUnit = "people" | "duration" | "share" | "cars" | "metres" | "flag" | "cells";
 
 export interface Measure {
   /** A MeasureKey, or "parking.…", "lot.<id>.…", "barrier.<id>.…" for the car measures. */
@@ -40,6 +40,23 @@ const MEASURES: Record<MeasureKey, Omit<Measure, "key" | "read">> = {
 export function measuresFor(fixedStart: boolean): Measure[] {
   const keys: MeasureKey[] = fixedStart ? ["stillOutside", "onSite", "notArrived", "p95PeakWait", "meanWait", "p95Wait", "shareInside"] : ["shareInside", "p95PeakWait", "meanWait", "p95Wait"];
   return keys.map((key) => ({ key, ...MEASURES[key], read: (m: MetricsSummary) => measureValue(m, key) }));
+}
+
+/**
+ * Crowd comfort measures (D-083 R6), shown when the runs carry the optional `crowd` metrics (old runs do not):
+ * minutes the worst grid cell spent at level of service E or worse, how many cells reached E or worse,
+ * the most people waiting outside the lanes at once, people who gave up, and gate changes. Lower is better.
+ */
+export function crowdMeasures(runs: readonly MetricsSummary[]): Measure[] {
+  if (!runs.some((m) => m.crowd)) return [];
+  const mk = (key: string, label: string, unit: MeasureUnit, read: (c: NonNullable<MetricsSummary["crowd"]>) => number): Measure => ({ key: `crowd.${key}`, label, unit, lowerIsBetter: true, sub: false, read: (m) => (m.crowd ? read(m.crowd) : null) });
+  return [
+    mk("worstMinutes", "Worst cell at level E or worse", "duration", (c) => c.worstMinutesAtEOrWorse * 60),
+    mk("cells", "Cells at level E or worse", "cells", (c) => c.cellsAtEOrWorse),
+    mk("outside", "Most waiting outside the lanes", "people", (c) => c.waitingOutsideMax),
+    mk("gaveUp", "Gave up", "people", (c) => c.gaveUp),
+    mk("gateSwitches", "Changed gate", "people", (c) => c.gateSwitches),
+  ];
 }
 
 /**
@@ -117,6 +134,8 @@ export function formatValue(unit: MeasureUnit, v: number): string {
       return `${formatCount(v)} cars`;
     case "metres":
       return `${formatCount(v)} m`;
+    case "cells":
+      return `${formatCount(v)} cells`;
     case "flag":
       return v >= 1 ? "yes" : v <= 0 ? "no" : `yes in ${formatPercent(v)} of seeds`;
   }
@@ -137,6 +156,8 @@ export function formatDelta(unit: MeasureUnit, d: number): string {
       return `${sign}${formatCount(a)} cars`;
     case "metres":
       return `${sign}${formatCount(a)} m`;
+    case "cells":
+      return `${sign}${formatCount(a)} cells`;
     case "flag":
       return `${sign}${(a * 100).toFixed(0)} points`;
   }
@@ -144,7 +165,7 @@ export function formatDelta(unit: MeasureUnit, d: number): string {
 
 /** Differences smaller than this are "no change" (a person, half a second, 0.05 percentage points). */
 function negligible(unit: MeasureUnit): number {
-  return unit === "people" || unit === "cars" || unit === "metres" || unit === "duration" ? 0.5 : unit === "flag" ? 0.01 : 0.0005;
+  return unit === "people" || unit === "cars" || unit === "metres" || unit === "duration" || unit === "cells" ? 0.5 : unit === "flag" ? 0.01 : 0.0005;
 }
 
 export type Verdict = "better" | "worse" | "same" | "unclear";
@@ -189,7 +210,7 @@ export function formatSummary(unit: MeasureUnit, s: Summary): string {
   if (!Number.isFinite(s.mean)) return "–";
   if (s.n < 2 || !Number.isFinite(s.ci95HalfWidth)) return formatValue(unit, s.mean);
   if (unit === "flag") return formatValue(unit, s.mean);
-  const half = unit === "people" || unit === "cars" ? `${formatCount(s.ci95HalfWidth)}` : unit === "metres" ? `${formatCount(s.ci95HalfWidth)} m` : unit === "duration" ? formatDuration(s.ci95HalfWidth) : `${(s.ci95HalfWidth * 100).toFixed(1)} points`;
+  const half = unit === "people" || unit === "cars" || unit === "cells" ? `${formatCount(s.ci95HalfWidth)}` : unit === "metres" ? `${formatCount(s.ci95HalfWidth)} m` : unit === "duration" ? formatDuration(s.ci95HalfWidth) : `${(s.ci95HalfWidth * 100).toFixed(1)} points`;
   return `${formatValue(unit, s.mean)} ± ${half}`;
 }
 

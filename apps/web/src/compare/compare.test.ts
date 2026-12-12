@@ -5,7 +5,7 @@ import type { RunResult } from "../batchProtocol.ts";
 import { tinyScenario, tinyVenue } from "../determinism/tinyScenario.ts";
 import { summariseMetrics, type MetricsSummary } from "../workerProtocol.ts";
 import { alignSeries, chartElements, peakOf, queueSamples } from "./chartData.ts";
-import { compareBatches, compareValues, formatSummary, measuresFor, type Measure } from "./measures.ts";
+import { compareBatches, compareValues, crowdMeasures, formatSummary, measuresFor, type Measure } from "./measures.ts";
 import { deriveSeeds, planJobs, seedsFor, venueIds, type CompareEntry } from "./plan.ts";
 import { capacityRows, endNotes, measureRows } from "./table.ts";
 
@@ -149,5 +149,17 @@ describe("comparison charts", () => {
       [null, 5, 6, 7],
     ]);
     expect(peakOf(a.x, a.ys[1]!)).toEqual({ t: 40, value: 7 });
+  });
+});
+
+describe("crowd measures (D-083 R6)", () => {
+  const crowd = { levelOfService: [1, 2, 3, 4, 5, 6], worstMinutesAtEOrWorse: 2, cellsAtEOrWorse: 7, waitingOutsideMax: 120, waitingOutsideMaxAt: 100, gaveUp: 3, gateSwitches: 4 };
+  it("reads the optional crowd metrics and is empty for old runs", () => {
+    const withCrowd = fakeResult({ crowd }).metrics;
+    const old = fakeResult({}).metrics;
+    expect(crowdMeasures([old])).toEqual([]);
+    const ms = crowdMeasures([old, withCrowd]);
+    expect(ms.map((m) => m.read(withCrowd))).toEqual([120, 7, 120, 3, 4]);
+    expect(ms.map((m) => m.read(old))).toEqual([null, null, null, null, null]);
   });
 });

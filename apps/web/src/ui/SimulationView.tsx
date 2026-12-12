@@ -17,7 +17,7 @@ import type { LoadedInfo, MetricsSummary, StatsMessage } from "../workerProtocol
 import { browserStore, loadVenueImage } from "../library/venueImages.ts";
 import { downloadText } from "./browserFiles.ts";
 import { Legend } from "./Legend.tsx";
-import { CapacityTable, ClockDisplay, Headlines, LaneTable, ManualBadge, ParametersList, Section, StateCounts, WorstLane, cardBase, type ClockInfo } from "./Panels.tsx";
+import { CapacityTable, ClockDisplay, CrowdCard, Headlines, LaneTable, ManualBadge, ParametersList, Section, StateCounts, WorstLane, cardBase, type ClockInfo } from "./Panels.tsx";
 import { BarrierTable, CarCounts, LotTable, ParkingHeadlineCard } from "./ParkingPanels.tsx";
 import { IconEyeOff, IconExit, IconFit, IconLayers, IconPause, IconPeak, IconPlay, IconRestart, IconStep, InfoTip, QueueLoader } from "./icons.tsx";
 import { btn, btnGhost, btnIcon, btnPrimary, btnSmall, cardTitle, chipWarn, overlay, segment, segmented, segmentOn, select } from "./styles.ts";
@@ -650,6 +650,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
             )}
           </section>
         )}
+        {metrics?.crowd && <CrowdCard crowd={metrics.crowd} clock={clock} />}
         {metrics && metrics.elements.length > 0 && <CapacityTable elements={metrics.elements} names={names} clock={clock} onAddLane={onAddLane} addDisabled={busy} />}
         {loaded && stats && <LaneTable lanes={loaded.lanes} states={stats.lanes} names={laneNames} selected={selectedLane} onSelect={(id) => setSelectedLane((cur) => (cur === id ? null : id))} />}
         {layout && stats && <CarCounts counts={stats.carCounts} />}
