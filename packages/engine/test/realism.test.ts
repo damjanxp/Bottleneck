@@ -218,3 +218,47 @@ describe("groups (D-083 R3)", () => {
     expect(waiting).toBeGreaterThan(100);
   }, 120_000);
 });
+
+describe("queue behaviour (D-083 R4)", () => {
+  const overloaded = (eventStart: number | null) =>
+    createRun(venueMinimal, {
+      ...scenarioMinimal,
+      timedEvents: [],
+      overrides: { "gate-a": { laneCount: 1 } },
+      timeline: { referenceClock: "20:00", gatesOpen: -5400, eventStart, eventEnd: 9000, horizon: 14400 },
+    });
+
+  it("people give up only at open-door events, after a long wait; nobody switches lanes more than twice", () => {
+    for (const start of [null, 0]) {
+      const run = overloaded(start);
+      const a = run.debug.agents;
+      let maxJockeyed = 0;
+      while (!run.done) {
+        run.step();
+        for (let i = 0; i < run.agentCount; i++) if (a.jockeyed[i]! > maxJockeyed) maxJockeyed = a.jockeyed[i]!;
+      }
+      expect(maxJockeyed).toBeLessThanOrEqual(2);
+      const turnedAway = run.countsByState()[AgentState.TurnedAway]!;
+      if (start === null) {
+        expect(turnedAway).toBeGreaterThan(0);
+        // Rare: patience has a median of 15 minutes and people leave after twice theirs.
+        expect(turnedAway).toBeLessThan(0.5 * run.agentCount);
+        for (let i = 0; i < run.agentCount; i++) if (a.state[i] === AgentState.TurnedAway) expect(a.totalWait[i]!).toBeGreaterThan(2 * a.patience[i]! - 3);
+      } else expect(turnedAway).toBe(0);
+    }
+  }, 240_000);
+
+  it("draws one patience per group, lognormal around 15 minutes", () => {
+    const run = createRun(venueMinimal, { ...scenarioMinimal, attendance: 4000, timedEvents: [] });
+    const a = run.debug.agents;
+    const leaders: number[] = [];
+    for (let i = 0; i < run.agentCount; i++) {
+      expect(a.patience[i]).toBe(a.patience[a.group[i]!]);
+      if (a.group[i] === i) leaders.push(a.patience[i]!);
+    }
+    leaders.sort((x, y) => x - y);
+    const median = leaders[Math.floor(leaders.length / 2)]!;
+    expect(median).toBeGreaterThan(800);
+    expect(median).toBeLessThan(1000);
+  });
+});
