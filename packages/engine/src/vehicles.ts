@@ -533,6 +533,7 @@ export class VehicleWorld {
   readonly counts = new Int32Array(AGENT_STATE_COUNT);
   readonly layout: VehicleLayout;
   /** Pedestrians standing on each crossing this tick (written by run.ts after pedestrian movement). */
+  /** Per crossing: 1 someone is on it, 2 someone is about to step onto it (within 2 m, walking towards it), 0 neither. */
   readonly pedOnCrossing: Uint8Array;
   /** 1 while a stopped car stands across the crossing (read by run.ts: pedestrians wait). */
   readonly crossingBlocked: Uint8Array;
@@ -1923,12 +1924,15 @@ export class VehicleWorld {
       const crossings = this.edgeCrossings[edge] as number[];
       for (let j = 0; j < crossings.length; j += 2) {
         const ci = crossings[j] as number;
-        if (this.pedOnCrossing[ci] === 0) continue;
+        const ped = this.pedOnCrossing[ci] as number;
+        if (ped === 0) continue;
         const edgeAt = (crossings[j + 1] as number) - (this.crossings[ci] as CrossingModel).half;
         const line = edgeAt - STOP_MARGIN;
-        // A car just past its stop line, not yet on the crossing and slow enough, still stops (D-083 R5).
-        const canStop = pos < edgeAt && (v * v) / (2 * IDM_B_MAX) < edgeAt - pos;
-        if ((pos <= line + AT_STOP || canStop) && line < limit) {
+        // Someone on the crossing (1): stop at the line, or anywhere before the crossing if there is
+        // still room to brake. Someone about to step on (2): yield if it can be done comfortably (D-083 R5).
+        const mustStop = ped === 1 && (pos <= line + AT_STOP || (pos < edgeAt && (v * v) / (2 * IDM_B_MAX) < edgeAt - pos));
+        const yields = ped === 2 && pos <= line && (v * v) / (2 * IDM_B) < line - pos + AT_STOP;
+        if ((mustStop || yields) && line < limit) {
           limit = line;
           leaderV = 0;
           held = false;
@@ -1974,7 +1978,10 @@ export class VehicleWorld {
       let newPos = Math.max(pos, Math.min(desired, limit, e.length));
       if (newPos > pos) {
         // Never into another car's body (corners, junctions, neighbouring lanes).
-        const clear = this.clearTo(car, edge, cars.lane[car] as number, k, list, pos, newPos);
+        let clear = this.clearTo(car, edge, cars.lane[car] as number, k, list, pos, newPos);
+        // A small IDM step can end in a pose that still overlaps where a longer step (the old full
+        // step) would be clear, e.g. turning at a junction: then the small step is allowed.
+        if (clear === pos && newPos - pos < vmax && pos + vmax <= Math.min(limit, e.length) && !this.blockedAt(car, edge, cars.lane[car] as number, k, list, pos, pos + vmax)) clear = newPos;
         if (clear < newPos) {
           newPos = clear;
           held = true;
@@ -2168,15 +2175,18 @@ export class VehicleWorld {
         } else this.positionOnEdge(car);
         cars.vx[car] = Number.isNaN(x0) ? 0 : ((cars.x[car] as number) - x0) / dt;
         cars.vy[car] = Number.isNaN(y0) ? 0 : ((cars.y[car] as number) - y0) / dt;
-        // Crossings blocked by a car standing across them.
+        // Crossings blocked by a car standing across them, or (D-083 R5) by a moving car already past
+        // its stop line: too close to stop, so people wait for it to pass.
         const crossings = this.edgeCrossings[edge] as number[];
-        if (crossings.length > 0 && Math.abs(cars.vx[car] as number) + Math.abs(cars.vy[car] as number) < 0.1) {
+        if (crossings.length > 0) {
           const front = cars.pos[car] as number;
+          const standing = Math.abs(cars.vx[car] as number) + Math.abs(cars.vy[car] as number) < 0.1;
           for (let j = 0; j < crossings.length; j += 2) {
             const ci = crossings[j] as number;
             const at = crossings[j + 1] as number;
             const half = (this.crossings[ci] as CrossingModel).half;
-            if (front >= at - half && front - this.settings.carLength <= at + half) this.crossingBlocked[ci] = 1;
+            const from = standing ? at - half : at - half - STOP_MARGIN + AT_STOP;
+            if (front >= from && front - this.settings.carLength <= at + half) this.crossingBlocked[ci] = 1;
           }
         }
         // Candidates for the queues in front of barriers.

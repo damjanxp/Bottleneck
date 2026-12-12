@@ -424,6 +424,10 @@ const PATH_OFFSET = 0.15;
 const SPAWN_RADIUS = 1;
 /** Demand (people choosing an element) is counted per minute; peak demand is the best 60 of them. */
 const DEMAND_BIN = 60;
+/** Fruin walkway levels of service A-E upper bounds in people per m² (1 / 5.6, 1 / 3.7, 1 / 2.2, 1 / 1.4, 1 / 0.75 m² per person); F beyond. */
+const LOS_RHO = [1 / 5.6, 1 / 3.7, 1 / 2.2, 1 / 1.4, 1 / 0.75];
+/** "Waiting outside the lanes": within this walking distance of them (m). */
+const WAITING_OUTSIDE_RANGE = 40;
 
 // Personal space (crowd.ts, D-080).
 /** Minimum distance between two people's centres: two bodies of radius 0.25 m. */
@@ -712,6 +716,12 @@ class PedestrianRun implements Run {
   private readonly readyInLine: Int32Array;
   private gaveUp = 0;
   private gateSwitches = 0;
+  /** Level of service (D-083 R6): cell-seconds at each walkway level A-F, and each density cell's seconds at E or F. */
+  private readonly losSeconds = new Float64Array(6);
+  private readonly losBad: Float64Array;
+  /** The most people waiting outside the lanes at one sample, and when (engine time, NaN if never). */
+  private waitingOutsideMax = 0;
+  private waitingOutsideAt = NaN;
   /** Formation place of each follower this tick (forward, right; m) and scratch for formationSlot(). */
   private readonly slotF: Float64Array;
   private readonly slotL: Float64Array;
@@ -1146,6 +1156,7 @@ class PedestrianRun implements Run {
     });
     this.density = { data: densityGrid.density, cols: densityGrid.cols, rows: densityGrid.rows, cellSize: densityGrid.cellSize, originX: ox, originY: oy };
     this.densitySum = new Float64Array(densityGrid.density.length);
+    this.losBad = new Float64Array(densityGrid.density.length);
     this.densityMax = new Float64Array(densityGrid.density.length);
     this.parameters = {
       seed: this.seed,
@@ -1169,6 +1180,8 @@ class PedestrianRun implements Run {
       shareInsideAt,
       groupSizes,
       bagPolicy,
+      behaviour: { ...beh } as unknown as Record<string, number | number[]>,
+      demographics: { ...demo },
       arrivalCurve: curve.points.map((p) => ({ t: p.t, weight: p.weight })),
       elements: model.elements.map((el) => ({
         id: el.id,
@@ -3386,7 +3399,7 @@ class PedestrianRun implements Run {
           // Drivers also yield to someone about to step onto the crossing (D-083 R5): within 2 m of
           // it and walking towards it.
           const ahead = segmentDistance(x + (a.vx[i] as number) * 0.5, y + (a.vy[i] as number) * 0.5, cr.ax, cr.ay, cr.bx, cr.by);
-          if (ahead < d - 0.1) w.pedOnCrossing[c] = 1;
+          if (ahead < d - 0.1 && w.pedOnCrossing[c] === 0) w.pedOnCrossing[c] = 2;
         }
       }
     }
@@ -3544,10 +3557,41 @@ class PedestrianRun implements Run {
       const v = d[c] as number;
       this.densitySum[c] = (this.densitySum[c] as number) + v * TICK_SECONDS;
       if (v > (this.densityMax[c] as number)) this.densityMax[c] = v;
+      if (v <= 0) continue;
+      // Fruin walkway level of service (HCM thresholds in m² per person, as people per m²).
+      const los = v < LOS_RHO[0]! ? 0 : v < LOS_RHO[1]! ? 1 : v < LOS_RHO[2]! ? 2 : v < LOS_RHO[3]! ? 3 : v < LOS_RHO[4]! ? 4 : 5;
+      this.losSeconds[los] = (this.losSeconds[los] as number) + TICK_SECONDS;
+      if (los >= 4) this.losBad[c] = (this.losBad[c] as number) + TICK_SECONDS;
     }
     this.densityTime += TICK_SECONDS;
     if ((this.sim.tick + 1) % this.sampleTicks === 0) {
       for (let l = 0; l < this.model.lanes.length; l++) (this.queueSeries[l] as number[]).push(this.bank.queueLength(l));
+      this.sampleWaitingOutside();
+    }
+  }
+
+  /**
+   * People waiting outside the lanes (D-083 R9): walking towards their stage's lanes, not committed
+   * yet, within WAITING_OUTSIDE_RANGE metres of them and slower than 0.3 m/s (the crowd standing
+   * in front of the gates).
+   */
+  private sampleWaitingOutside(): void {
+    const a = this.agents;
+    const grid = this.model.grid;
+    let count = 0;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      if (a.state[i] !== AgentState.Walking || a.mode[i] !== Mode.Approach) continue;
+      const vx = a.vx[i] as number;
+      const vy = a.vy[i] as number;
+      if (vx * vx + vy * vy >= 0.09) continue;
+      const set = this.model.stageSets[a.stageSet[i] as number];
+      if (set === undefined || set.field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) > WAITING_OUTSIDE_RANGE) continue;
+      count++;
+    }
+    if (count > this.waitingOutsideMax) {
+      this.waitingOutsideMax = count;
+      this.waitingOutsideAt = this.sim.now;
     }
   }
 
@@ -3683,6 +3727,15 @@ class PedestrianRun implements Run {
       },
       departures: this.departureMetrics(),
       parking: this.parkingMetrics(),
+      crowd: {
+        levelOfService: Array.from(this.losSeconds),
+        worstMinutesAtEOrWorse: this.losBad.reduce((m, v) => (v > m ? v : m), 0) / 60,
+        cellsAtEOrWorse: this.losBad.reduce((n, v) => (v >= 60 ? n + 1 : n), 0),
+        waitingOutsideMax: this.waitingOutsideMax,
+        waitingOutsideMaxAt: Number.isNaN(this.waitingOutsideAt) ? null : this.waitingOutsideAt + this.timeOffset,
+        gaveUp: this.gaveUp,
+        gateSwitches: this.gateSwitches,
+      },
       parameters: this.parameters,
     };
   }
@@ -3904,6 +3957,9 @@ class PedestrianRun implements Run {
         this.carTurnedAwayPeople,
         this.gaveUp,
         this.gateSwitches,
+        this.waitingOutsideMax,
+        this.waitingOutsideAt,
+        ...this.losSeconds,
       ]),
       counts: this.counts.slice(),
       laneFailed: this.laneFailed.slice(),
@@ -3924,6 +3980,7 @@ class PedestrianRun implements Run {
       demand: packSeries(this.demand),
       densitySum: this.densitySum.slice(),
       densityMax: this.densityMax.slice(),
+      losBad: this.losBad.slice(),
       released: Int32Array.from(this.released),
       vehicles: this.world === null ? null : this.world.save(),
     };
@@ -3955,6 +4012,9 @@ class PedestrianRun implements Run {
     this.carTurnedAwayPeople = sc[15] as number;
     this.gaveUp = sc[16] as number;
     this.gateSwitches = sc[17] as number;
+    this.waitingOutsideMax = sc[18] as number;
+    this.waitingOutsideAt = sc[19] as number;
+    for (let k = 0; k < 6; k++) this.losSeconds[k] = sc[20 + k] as number;
     this.released.length = 0;
     for (const i of cp.released) this.released.push(i);
     if (this.world !== null) {
@@ -3977,6 +4037,7 @@ class PedestrianRun implements Run {
     unpackSeries(cp.demand, this.demand);
     this.densitySum.set(cp.densitySum);
     this.densityMax.set(cp.densityMax);
+    this.losBad.set(cp.losBad);
     this.activeCount = 0;
     this.activeStale = false;
     const added: number[] = [];
@@ -4019,6 +4080,8 @@ export interface RunCheckpoint {
   readonly demand: PackedSeries;
   readonly densitySum: Float64Array;
   readonly densityMax: Float64Array;
+  /** Seconds each density cell spent at level of service E or F (D-083). */
+  readonly losBad: Float64Array;
   /** People who got out of cars, in order. */
   readonly released: Int32Array;
   /** The vehicle world's state, null for a run without cars. */
@@ -4138,6 +4201,8 @@ export function hashMetrics(m: RunMetrics): string {
       h.add(l.throughput.length).addAll(l.throughput).add(l.queueLength.length).addAll(l.queueLength);
     }
   }
+  const c = m.crowd;
+  if (c !== undefined) h.addAll(c.levelOfService).add(c.worstMinutesAtEOrWorse).add(c.cellsAtEOrWorse).add(c.waitingOutsideMax).add(nullToNaN(c.waitingOutsideMaxAt)).add(c.gaveUp).add(c.gateSwitches);
   return h.digest();
 }
 

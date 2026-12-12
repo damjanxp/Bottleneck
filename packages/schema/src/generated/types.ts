@@ -667,6 +667,18 @@ export interface ResolvedParameters {
   eventStart: number | null;
   freeWalkingSpeed: Distribution;
   nearestLaneShare: number;
+  /**
+   * Realistic behaviour settings (D-081, engine RUN_DEFAULTS.behaviour; assumed). Missing in runs recorded before D-083.
+   */
+  behaviour?: {
+    [k: string]: number | number[] | undefined;
+  };
+  /**
+   * Who came (D-083): shares of older people, reduced mobility, wheelchair users, the share of groups of 3-5 that are families, and the group slowdown per extra member. Missing in runs recorded before D-083.
+   */
+  demographics?: {
+    [k: string]: number | undefined;
+  };
   speedDensity: SpeedDensity;
   decisionDistance: number;
   logitScale: number;
@@ -825,6 +837,7 @@ export interface RecordedMetrics {
    * Null if nobody arrives by car.
    */
   parking: ParkingMetrics | null;
+  crowd?: CrowdMetrics;
 }
 /**
  * One lane: a regular lane of a screening stage, gate group or parking pay station, or a gate group's manual lane.
@@ -1074,4 +1087,20 @@ export interface BarrierLaneReport {
   metrics: LaneMetrics;
   throughput: number[];
   queueLength: number[];
+}
+/**
+ * Crowd comfort and queue behaviour (D-083). Missing in runs recorded before it. levelOfService: seconds × 2 m density cells spent at each Fruin walkway level of service A-F (A > 5.6 m² per person, B 3.7-5.6, C 2.2-3.7, D 1.4-2.2, E 0.75-1.4, F ≤ 0.75; HCM/FHWA-RD-98-107), counted over occupied cells. worstMinutesAtEOrWorse: the most minutes any one cell spent at level E or F; cellsAtEOrWorse: cells that spent at least a minute there. waitingOutsideMax: the most people at once walking slowly (under 0.3 m/s) within 40 m of their lanes without having chosen one yet (the crowd in front of the gates, sampled every 10 s), and when. gaveUp: people who left without getting in (open-door events, after twice their patience). gateSwitches: groups that walked to another gate because theirs was too slow.
+ */
+export interface CrowdMetrics {
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  levelOfService: number[];
+  worstMinutesAtEOrWorse: number;
+  cellsAtEOrWorse: number;
+  waitingOutsideMax: number;
+  waitingOutsideMaxAt: number | null;
+  gaveUp: number;
+  gateSwitches: number;
 }

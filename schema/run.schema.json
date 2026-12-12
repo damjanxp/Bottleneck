@@ -129,6 +129,30 @@
           "type": "number",
           "minimum": 0
         },
+        "behaviour": {
+          "description": "Realistic behaviour settings (D-081, engine RUN_DEFAULTS.behaviour; assumed). Missing in runs recorded before D-083.",
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            ]
+          }
+        },
+        "demographics": {
+          "description": "Who came (D-083): shares of older people, reduced mobility, wheelchair users, the share of groups of 3-5 that are families, and the group slowdown per extra member. Missing in runs recorded before D-083.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
         "speedDensity": {
           "title": "SpeedDensity",
           "description": "Weidmann speed-density parameters.",
@@ -535,6 +559,65 @@
               "type": "null"
             }
           ]
+        },
+        "crowd": {
+          "$ref": "#/definitions/CrowdMetrics"
+        }
+      }
+    },
+    "CrowdMetrics": {
+      "title": "CrowdMetrics",
+      "description": "Crowd comfort and queue behaviour (D-083). Missing in runs recorded before it. levelOfService: seconds × 2 m density cells spent at each Fruin walkway level of service A-F (A > 5.6 m² per person, B 3.7-5.6, C 2.2-3.7, D 1.4-2.2, E 0.75-1.4, F ≤ 0.75; HCM/FHWA-RD-98-107), counted over occupied cells. worstMinutesAtEOrWorse: the most minutes any one cell spent at level E or F; cellsAtEOrWorse: cells that spent at least a minute there. waitingOutsideMax: the most people at once walking slowly (under 0.3 m/s) within 40 m of their lanes without having chosen one yet (the crowd in front of the gates, sampled every 10 s), and when. gaveUp: people who left without getting in (open-door events, after twice their patience). gateSwitches: groups that walked to another gate because theirs was too slow.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "levelOfService",
+        "worstMinutesAtEOrWorse",
+        "cellsAtEOrWorse",
+        "waitingOutsideMax",
+        "waitingOutsideMaxAt",
+        "gaveUp",
+        "gateSwitches"
+      ],
+      "properties": {
+        "levelOfService": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "worstMinutesAtEOrWorse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cellsAtEOrWorse": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waitingOutsideMax": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waitingOutsideMaxAt": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gaveUp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gateSwitches": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
