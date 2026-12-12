@@ -572,6 +572,16 @@ export interface ScenarioParameters {
    * Seconds a car blocks its aisle while turning into or out of a stall (default 6, assumed).
    */
   parkManoeuvre?: number;
+  demographics?: Demographics;
+}
+/**
+ * Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).
+ */
+export interface Demographics {
+  older?: Probability;
+  reducedMobility?: Probability;
+  wheelchair?: Probability;
+  familyShare?: Probability;
 }
 /**
  * Changes to one element, keyed by its id: a gate group, screening stage, pay station, vehicle barrier or parking lot. Fields that do not apply to the element are ignored. scanFailureRate is the scan failure rate of a gate group and the misread rate of a plate-recognition barrier; serviceType applies to vehicle barriers; paymentMode, stallChoice and overflow to parking lots.

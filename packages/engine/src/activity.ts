@@ -8,7 +8,7 @@
  */
 
 /** Snapshot field indices of the behaviour fields (SnapshotField.Activity / .Pace in run.ts use the same values). */
-export const BehaviourField = { Activity: 5, Pace: 6 } as const;
+export const BehaviourField = { Activity: 5, Pace: 6, Kind: 7, Heading: 8 } as const;
 
 /**
  * The moment-to-moment activity. Values are part of the snapshot contract: never renumber, only
@@ -42,3 +42,21 @@ export const Pace = {
   Relaxed: 2,
 } as const;
 export type Pace = (typeof Pace)[keyof typeof Pace];
+
+/**
+ * Who a person is (D-083, realism round R1), fixed for the whole run. It sets their free speed and
+ * body size, and the 3D view draws them accordingly. Values are part of the snapshot contract:
+ * never renumber, only add.
+ */
+export const PersonKind = {
+  Adult: 0,
+  /** A child (about 5-12), always with an adult of its family; walks beside them. */
+  Child: 1,
+  /** An older person (65+): slower, never hurried. */
+  Older: 2,
+  /** Reduced mobility (cane, crutches, pushing a pram): much slower, a little wider. */
+  ReducedMobility: 3,
+  /** A wheelchair user: wider, slower than an adult. */
+  Wheelchair: 4,
+} as const;
+export type PersonKind = (typeof PersonKind)[keyof typeof PersonKind];

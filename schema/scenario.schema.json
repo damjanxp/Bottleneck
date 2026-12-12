@@ -279,6 +279,29 @@
           "type": "number",
           "minimum": 0,
           "maximum": 120
+        },
+        "demographics": {
+          "$ref": "#/definitions/Demographics"
+        }
+      }
+    },
+    "Demographics": {
+      "title": "Demographics",
+      "description": "Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "older": {
+          "$ref": "common.schema.json#/definitions/Probability"
+        },
+        "reducedMobility": {
+          "$ref": "common.schema.json#/definitions/Probability"
+        },
+        "wheelchair": {
+          "$ref": "common.schema.json#/definitions/Probability"
+        },
+        "familyShare": {
+          "$ref": "common.schema.json#/definitions/Probability"
         }
       }
     },

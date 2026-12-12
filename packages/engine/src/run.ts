@@ -88,7 +88,7 @@ import type {
   Venue,
   WaitStats,
 } from "@bottleneck/schema";
-import { Activity as ActivityEnum, Pace as PaceEnum } from "./activity.ts";
+import { Activity as ActivityEnum, Pace as PaceEnum, PersonKind as PersonKindEnum } from "./activity.ts";
 import { AGENT_ARRAYS, AGENT_STATE_COUNT, AgentState as AgentStateEnum, AgentStore, Mode as ModeEnum, Stage as StageEnum } from "./agents.ts";
 import { MIN_ACTIVITY_HOLD, choosePointsOfInterest, doorPositions, lineOfSight, meanderKnot, smooth, type BehaviourSettings } from "./behaviour.ts";
 import { PiecewiseLinearCurve, resolveArrivalPoints, resolveDeparturePoints } from "./arrivals.ts";
@@ -122,10 +122,45 @@ function inCorridor(rx: number, ry: number, ux: number, uy: number): boolean {
  * per field, in this order: x, y (venue metres), vx, vy (m/s, for renderer extrapolation, review
  * C3), state (an AgentState value), activity (an Activity value, activity.ts; None unless Walking,
  * Queuing or InService; every value is kept at least MIN_ACTIVITY_HOLD = 2 s), pace (a Pace value,
- * fixed per person). Value of field f for agent i: buffer[f·agentCount + i].
+ * fixed per person), kind (a PersonKind value, fixed per person, D-083), heading (the facing
+ * direction as a diamond angle, see diamondAngle). Value of field f for agent i: buffer[f·agentCount + i].
  */
-export const SnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, State: 4, Activity: 5, Pace: 6 } as const;
-export const SNAPSHOT_FIELDS = 7;
+export const SnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, State: 4, Activity: 5, Pace: 6, Kind: 7, Heading: 8 } as const;
+export const SNAPSHOT_FIELDS = 9;
+
+/**
+ * Facing direction as a "diamond angle" in [0, 4): a monotonic stand-in for the angle that needs
+ * no trigonometry (the engine may not use Math.atan2). 0 = +x, 1 = +y, 2 = −x, 3 = −y.
+ * headingFromDiamond() (the renderer) turns it back into a unit vector.
+ */
+export function diamondAngle(x: number, y: number): number {
+  if (y >= 0) return x >= 0 ? y / (x + y || 1) : 1 - x / (-x + y);
+  if (x < 0) return 2 - y / (-x - y);
+  // Just below 4 is the same direction as 0 (and would round to 4 in a Float32 snapshot).
+  const d = 3 + x / (x - y);
+  return d > 3.9999 ? 0 : d;
+}
+
+/** Unit vector of a diamond angle (inverse of diamondAngle, up to length). */
+export function headingFromDiamond(d: number): { x: number; y: number } {
+  let x: number;
+  let y: number;
+  if (d < 1) {
+    x = 1 - d;
+    y = d;
+  } else if (d < 2) {
+    x = 1 - d;
+    y = 2 - d;
+  } else if (d < 3) {
+    x = d - 3;
+    y = 2 - d;
+  } else {
+    x = d - 3;
+    y = d - 4;
+  }
+  const len = Math.sqrt(x * x + y * y) || 1;
+  return { x: x / len, y: y / len };
+}
 
 export function snapshotLength(agentCount: number): number {
   return SNAPSHOT_FIELDS * agentCount;
@@ -233,7 +268,23 @@ export const RUN_DEFAULTS = {
     doorRate: 1.5,
     burstUnload: [30, 120],
   } satisfies BehaviourSettings as BehaviourSettings,
+  /**
+   * Who comes (D-083 R1, assumed shares for an evening concert crowd; a scenario's `demographics`
+   * parameter overrides them). Children only come in families: a group of 3-5 is a family with
+   * probability familyShare, its last one or two members children. groupSlowdown: a group of k
+   * people walks at its slowest member's speed × (1 − groupSlowdown·(k − 1)) (Moussaïd et al. 2010).
+   */
+  demographics: { older: 0.08, reducedMobility: 0.03, wheelchair: 0.005, familyShare: 0.35, groupSlowdown: 0.04 } satisfies Demographics as Demographics,
 } as const;
+
+/** Who comes (RUN_DEFAULTS.demographics). */
+export interface Demographics {
+  readonly older: number;
+  readonly reducedMobility: number;
+  readonly wheelchair: number;
+  readonly familyShare: number;
+  readonly groupSlowdown: number;
+}
 
 /** Screening service times per bag policy (review E4; assumed values, see SERVICE_TIME_PRESETS). */
 export const BAG_POLICY_SERVICE_TIME: Record<BagPolicy, Distribution> = {
@@ -246,7 +297,7 @@ export type { ResolvedParameters };
 
 export interface RunOptions {
   /** Replaces RUN_DEFAULTS for this run (tests, experiments); the scenario's own parameters still win. */
-  defaults?: Partial<{ decisionDistance: number; logitScale: number; slotSpacing: number; jockeyThreshold: number; watchdogMinutes: number; groupSizes: number[]; behaviour: Partial<BehaviourSettings> }>;
+  defaults?: Partial<{ decisionDistance: number; logitScale: number; slotSpacing: number; jockeyThreshold: number; watchdogMinutes: number; groupSizes: number[]; behaviour: Partial<BehaviourSettings>; demographics: Partial<Demographics> }>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -358,6 +409,10 @@ const Mode = { ...ModeEnum };
 const Stage = { ...StageEnum };
 const Activity = { ...ActivityEnum };
 const Pace = { ...PaceEnum };
+const PersonKind = { ...PersonKindEnum };
+/** Body radius (m) and free-speed factor by PersonKind (D-083 R1): adult, child, older, reduced mobility, wheelchair. */
+const KIND_RADIUS = [0.25, 0.18, 0.25, 0.3, 0.4];
+const KIND_SPEED = [1, 0.85, 0.8, 0.65, 0.8];
 const EventKind = { ...EventKindEnum };
 const RandomStream = { ...RandomStreamEnum };
 const TICK_SECONDS = TICK;
@@ -439,6 +494,12 @@ const GROUP_PULL_FROM = 1.2;
 const MEET_RADIUS_2 = 4 * 4;
 /** Overlap-correction passes per tick (Gauss-Seidel, id order). */
 const CORRECTION_PASSES = 3;
+/** Off the walking grid (car parks), a waypoint within this distance counts as reached (m). */
+const OFF_GRID_REACHED = 0.5;
+/** Share of the way a person's facing turns towards the walking direction per tick (D-083). */
+const HEAD_TURN = 0.35;
+/** Largest body radius (a wheelchair, D-083 R1): neighbour lookups reach this far beyond one's own. */
+const MAX_RADIUS = 0.4;
 /** At most this many neighbours are looked at per person and pass (bounds the cost of a crush). */
 const MAX_NEIGHBOURS = 32;
 /** Held up this long while trying to walk, a person squeezes through for SQUEEZE_TIME. */
@@ -572,6 +633,7 @@ class PedestrianRun implements Run {
   // dynamic state is in the AgentStore (checkpointed); the rest is per-tick scratch or a cache of
   // pure functions (meander knots), so nothing here goes into checkpoints.
   private readonly beh: BehaviourSettings;
+  private readonly demographics: Demographics;
   /** Number of members of each group, by leader id (0 for everyone else). */
   private readonly groupSize: Uint8Array;
   /** Per leader of a split (meet-up) group: its first late member; −1 if the group is not split. */
@@ -736,6 +798,30 @@ class PedestrianRun implements Run {
       this.lateFirst[i] = late;
       for (let j = late; j < i + size; j++) agents.arrivalTime[j] = (agents.arrivalTime[i] as number) + delay;
     }
+    // Person types and families (D-083 R1): drawn once per person; children only in families.
+    const demo = { ...RUN_DEFAULTS.demographics, ...(options.defaults?.demographics ?? {}), ...definedOnly(params.demographics ?? {}) };
+    this.demographics = demo;
+    for (let i = 0; i < n; i++) {
+      const leader = agents.group[i] as number;
+      const size = this.groupSize[leader] as number;
+      if (leader === i && size >= 3 && uniform(this.seed, RandomStream.PersonType, i, 1) < demo.familyShare) {
+        // A family: the last one or two members are children (two only in groups of 4 or 5).
+        const kids = size >= 4 && uniform(this.seed, RandomStream.PersonType, i, 2) < 0.5 ? 2 : 1;
+        for (let j = i + size - kids; j < i + size; j++) agents.kind[j] = PersonKind.Child;
+      }
+      if (agents.kind[i] === PersonKind.Child) continue;
+      // A family's leader is an adult; anyone else may be older, of reduced mobility or in a wheelchair.
+      const u = uniform(this.seed, RandomStream.PersonType, i, 0);
+      if (leader === i && size >= 3 && agents.kind[i + size - 1] === PersonKind.Child) continue;
+      if (u < demo.wheelchair) agents.kind[i] = PersonKind.Wheelchair;
+      else if (u < demo.wheelchair + demo.reducedMobility) agents.kind[i] = PersonKind.ReducedMobility;
+      else if (u < demo.wheelchair + demo.reducedMobility + demo.older) agents.kind[i] = PersonKind.Older;
+    }
+    for (let i = 0; i < n; i++) {
+      const kind = agents.kind[i] as number;
+      agents.radius[i] = KIND_RADIUS[kind] as number;
+      agents.freeSpeed[i] = (agents.freeSpeed[i] as number) * (KIND_SPEED[kind] as number);
+    }
     // Pace, one per group (behaviour.ts item 1): hurried more likely for latecomers. It scales the free-speed draw.
     {
       const start = scenario.timeline.eventStart;
@@ -751,7 +837,9 @@ class PedestrianRun implements Run {
           agents.pace[i] = u < pHurried ? Pace.Hurried : u < pHurried + pRelaxed ? Pace.Relaxed : Pace.Normal;
         } else agents.pace[i] = agents.pace[leader] as number;
         const p = agents.pace[i] as number;
-        const f = p === Pace.Hurried ? beh.hurriedSpeedFactor : p === Pace.Relaxed ? beh.relaxedSpeedFactor : 1;
+        // Older people, people of reduced mobility and wheelchair users are never hurried (D-083 R1).
+        const canHurry = (agents.kind[i] as number) <= PersonKind.Child;
+        const f = p === Pace.Hurried ? (canHurry ? beh.hurriedSpeedFactor : 1) : p === Pace.Relaxed ? beh.relaxedSpeedFactor : 1;
         if (f !== 1) agents.freeSpeed[i] = Math.min(beh.maxSpeed, (agents.freeSpeed[i] as number) * f);
       }
     }
@@ -760,7 +848,13 @@ class PedestrianRun implements Run {
       const leader = agents.group[i] as number;
       if ((agents.freeSpeed[i] as number) < (agents.freeSpeed[leader] as number)) agents.freeSpeed[leader] = agents.freeSpeed[i] as number;
     }
-    for (let i = 0; i < n; i++) agents.freeSpeed[i] = agents.freeSpeed[agents.group[i] as number] as number;
+    // Larger groups walk slower (D-083 R3, after Moussaïd et al. 2010): × (1 − groupSlowdown·(size − 1)).
+    // Backwards, so every member still reads its leader's speed before the leader's own is scaled.
+    for (let i = n - 1; i >= 0; i--) {
+      const leader = agents.group[i] as number;
+      const size = this.groupSize[leader] as number;
+      agents.freeSpeed[i] = (agents.freeSpeed[leader] as number) * (size > 1 ? Math.max(0.5, 1 - demo.groupSlowdown * (size - 1)) : 1);
+    }
     this.active = new Int32Array(n);
     this.hash = new SpatialHash(model.frame.width, model.frame.height, n);
     this.collides = new Uint8Array(n);
@@ -1111,6 +1205,8 @@ class PedestrianRun implements Run {
       out[4 * n + i] = st;
       out[5 * n + i] = st === AgentState.Walking || st === AgentState.Queuing || st === AgentState.InService ? (a.activity[i] as number) : Activity.None;
       out[6 * n + i] = a.pace[i] as number;
+      out[7 * n + i] = a.kind[i] as number;
+      out[8 * n + i] = diamondAngle(a.headX[i] as number, a.headY[i] as number);
     }
   }
 
@@ -2006,6 +2102,7 @@ class PedestrianRun implements Run {
     }
     this.resolveOverlaps();
     this.updateStuck();
+    this.updateHeadings();
     if (walkedSomewhere) this.lastProgress = this.sim.now;
     if (this.crossingWait) this.countOnCrossings();
   }
@@ -2664,11 +2761,13 @@ class PedestrianRun implements Run {
         const ri = rank[i] as number;
         const xi = a.x[i] as number;
         const yi = a.y[i] as number;
-        // Cells touched by the disc of radius PERSONAL_SPACE around i (at most 2 × 2 of the 1 m cells).
-        const c0 = h.col(xi - PERSONAL_SPACE);
-        const c1 = h.col(xi + PERSONAL_SPACE);
-        const r0 = h.row(yi - PERSONAL_SPACE);
-        const r1 = h.row(yi + PERSONAL_SPACE);
+        const radI = a.radius[i] as number;
+        const reach = radI + MAX_RADIUS;
+        // Cells touched by the disc around i that can hold an overlapping body (at most 2 × 2 of the 1 m cells).
+        const c0 = h.col(xi - reach);
+        const c1 = h.col(xi + reach);
+        const r0 = h.row(yi - reach);
+        const r1 = h.row(yi + reach);
         let seen = 0;
         scan: for (let r = r0; r <= r1; r++) {
           for (let c = c0; c <= c1; c++) {
@@ -2681,7 +2780,9 @@ class PedestrianRun implements Run {
               const rx = (a.x[j] as number) - (a.x[i] as number);
               const ry = (a.y[j] as number) - (a.y[i] as number);
               const d2 = rx * rx + ry * ry;
-              if (d2 >= PERSONAL_SPACE_2) continue;
+              // Two bodies touch at the sum of their radii (D-083 R1: children are smaller, wheelchairs wider).
+              const space = radI + (a.radius[j] as number);
+              if (d2 >= space * space) continue;
               if (++seen > MAX_NEIGHBOURS) {
                 // Too crowded to look at everyone this time: look again next tick.
                 a.unsettled[i] = 1;
@@ -2702,7 +2803,7 @@ class PedestrianRun implements Run {
                 nx = rx / d;
                 ny = ry / d;
               }
-              const overlap = PERSONAL_SPACE - d;
+              const overlap = space - d;
               let wi: number;
               if (ri !== rj) wi = ri < rj ? 1 : 0;
               else if (ri === RANK_COMMITTED && a.queuePos[i] !== a.queuePos[j]) {
@@ -2759,6 +2860,51 @@ class PedestrianRun implements Run {
     return !(this.crossingWait && this.waitsAtCrossing(x0, y0, x1, y1));
   }
 
+  /**
+   * Facing direction (D-083): turns towards the walking direction at most HEAD_TURN of the way per
+   * tick (so a sideways correction does not spin anyone round), kept while standing. In a queue
+   * line people face the service point; a group talking in a line faces its leader.
+   */
+  private updateHeadings(): void {
+    const a = this.agents;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      const st = a.state[i] as number;
+      if (st !== AgentState.Walking && st !== AgentState.Queuing && st !== AgentState.InService) continue;
+      let tx = a.vx[i] as number;
+      let ty = a.vy[i] as number;
+      if (tx * tx + ty * ty < 0.04) {
+        // Standing: in a line, face the service point; talking, face the group's leader.
+        const lane = a.lane[i] as number;
+        tx = 0;
+        ty = 0;
+        if (a.activity[i] === Activity.Talking && a.group[i] !== i) {
+          const leader = a.group[i] as number;
+          tx = (a.x[leader] as number) - (a.x[i] as number);
+          ty = (a.y[leader] as number) - (a.y[i] as number);
+        } else if (lane >= 0 && lane < this.pedLaneCount && st !== AgentState.Walking) {
+          const geom = this.model.lanes[lane] as LaneGeometry;
+          tx = geom.serviceX - (a.x[i] as number);
+          ty = geom.serviceY - (a.y[i] as number);
+        }
+        if (tx * tx + ty * ty < 1e-6) continue;
+      }
+      const len = Math.sqrt(tx * tx + ty * ty);
+      let hx = (a.headX[i] as number) + ((tx / len) - (a.headX[i] as number)) * HEAD_TURN;
+      let hy = (a.headY[i] as number) + ((ty / len) - (a.headY[i] as number)) * HEAD_TURN;
+      const hl = Math.sqrt(hx * hx + hy * hy);
+      if (hl < 1e-6) {
+        hx = tx / len;
+        hy = ty / len;
+      } else {
+        hx /= hl;
+        hy /= hl;
+      }
+      a.headX[i] = hx;
+      a.headY[i] = hy;
+    }
+  }
+
   /** Counts how long each agent has been held up while trying to walk; starts and ends squeezing through. */
   private updateStuck(): void {
     const a = this.agents;
@@ -2807,13 +2953,16 @@ class PedestrianRun implements Run {
     const dy = ty - y;
     const len = Math.sqrt(dx * dx + dy * dy);
     const step = speed * TICK_SECONDS;
-    const nx = step >= len ? tx : x + (dx * step) / len;
-    const ny = step >= len ? ty : y + (dy * step) / len;
+    // Within a body's width of a waypoint counts as there (and steps onto it): two people heading
+    // for the same point are kept apart by personal space and could otherwise never both reach it.
+    const there = step >= len - OFF_GRID_REACHED;
+    const nx = there ? tx : x + (dx * step) / len;
+    const ny = there ? ty : y + (dy * step) / len;
     a.vx[i] = (nx - x) / TICK_SECONDS;
     a.vy[i] = (ny - y) / TICK_SECONDS;
     a.x[i] = nx;
     a.y[i] = ny;
-    return step >= len;
+    return there;
   }
 
   private still(i: number): void {
