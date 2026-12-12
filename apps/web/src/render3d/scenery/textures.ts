@@ -229,17 +229,41 @@ function makeAsphalt(): { map: THREE.DataTexture; normal: THREE.DataTexture } {
 
 /** A soft round pool of light (additive): bright centre fading to black. */
 function makePool(): THREE.DataTexture {
-  const S = 64;
+  // A Gaussian falloff shifted to reach exactly 0 at the rim (and 0 in the corners), so no pool
+  // shows a cut edge where its quad ends; 128 px so the soft tail does not band.
+  const S = 128;
+  const K = 3.2;
+  const rim = Math.exp(-K);
   const t = paint(S, S, (x, y) => {
     const dx = (x + 0.5) / S - 0.5;
     const dy = (y + 0.5) / S - 0.5;
     const r = Math.min(1, Math.sqrt(dx * dx + dy * dy) * 2);
-    const f = (1 - r * r) * (1 - r * r);
+    const f = Math.max(0, (Math.exp(-K * r * r) - rim) / (1 - rim));
     return [255 * f, 230 * f, 190 * f];
   });
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
+}
+
+/** Metres per tile of the flow ground grid. */
+export const GRID_TILE_METRES = 5;
+
+function makeFlowGrid(): THREE.DataTexture {
+  const S = 128;
+  const ground = rgb(0x070a12);
+  const line = rgb(0x1f2c4d);
+  return paint(
+    S,
+    S,
+    (x, y) => {
+      // A 2 px line (of 128 per 5 m, about 8 cm) with a soft 1 px shoulder.
+      const d = Math.min(x, S - 1 - x, y, S - 1 - y);
+      const w = d < 1 ? 1 : d < 2 ? 0.35 : 0;
+      return lerp3(ground, line, w);
+    },
+    { metres: [GRID_TILE_METRES, GRID_TILE_METRES] },
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -451,7 +475,9 @@ export const pavingTextures = (tileMetres: number) => pair(`paving${tileMetres}`
 /** Asphalt grain, near white (tint with the road colour), and its normal map. */
 export const asphaltTextures = () => pair("asphalt", "map", "normal", makeAsphalt) as { map: THREE.DataTexture; normal: THREE.DataTexture };
 /** A soft round pool of light (additive). */
-export const lightPoolTexture = (): THREE.DataTexture => reuse("pool", () => [makePool()])[0] as THREE.DataTexture;
+export const lightPoolTexture = (): THREE.DataTexture => reuse("pool2", () => [makePool()])[0] as THREE.DataTexture;
+/** The flow look's ground (D-083 R8): near black with a faint line every GRID_TILE_METRES (one tile). */
+export const flowGridTexture = (): THREE.DataTexture => reuse("flowGrid", () => [makeFlowGrid()])[0] as THREE.DataTexture;
 /** Flat roof membrane. */
 export const roofTexture = (): THREE.DataTexture => reuse("roof", () => [makeRoof()])[0] as THREE.DataTexture;
 /** Standing-seam hall roof with a skylight, and its night map. */

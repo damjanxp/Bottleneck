@@ -11,6 +11,12 @@
  *   (`beginSegment` + `follow`, timed by SnapshotClock). One snapshot of latency, no jumps.
  * People who just appeared and jumps that no walker could make (a seek) snap; a paused frame
  * (realDt 0) shows the exact snapshot.
+ *
+ * `followCurve` is `follow` along a cubic Hermite curve instead of a straight line: the curve leaves
+ * the segment start along the previous snapshot's direction of travel and arrives along the
+ * current one (D-083 R8). A car turning at a junction or into a stall between two snapshots far
+ * apart then drives round the corner instead of cutting across it, and its heading follows the
+ * curve's tangent, so it never points somewhere it is not going.
  */
 
 /** Time constant of the position easing, real seconds. */
@@ -91,6 +97,14 @@ export class SmoothedTracks {
   /** Where the entity was drawn when the current snapshot arrived (start of the linear segment). */
   fromX = new Float32Array(0);
   fromY = new Float32Array(0);
+  /** Unit direction of travel at the segment start and at the last target (followCurve). */
+  fromTX = new Float32Array(0);
+  fromTY = new Float32Array(0);
+  lastTX = new Float32Array(0);
+  lastTY = new Float32Array(0);
+  /** Direction of travel along the curve at the drawn position (followCurve; 0, 0 when standing). */
+  dirX = new Float32Array(0);
+  dirY = new Float32Array(0);
   /** 1 while the entity was drawn in the previous frame. */
   seen = new Uint8Array(0);
   capacity = 0;
@@ -117,6 +131,12 @@ export class SmoothedTracks {
     this.hy = grow(this.hy, f32);
     this.fromX = grow(this.fromX, f32);
     this.fromY = grow(this.fromY, f32);
+    this.fromTX = grow(this.fromTX, f32);
+    this.fromTY = grow(this.fromTY, f32);
+    this.lastTX = grow(this.lastTX, f32);
+    this.lastTY = grow(this.lastTY, f32);
+    this.dirX = grow(this.dirX, f32);
+    this.dirY = grow(this.dirY, f32);
     this.seen = grow(this.seen, (l) => new Uint8Array(l));
     this.capacity = cap;
   }
@@ -154,6 +174,78 @@ export class SmoothedTracks {
   beginSegment(i: number): void {
     this.fromX[i] = this.x[i] as number;
     this.fromY[i] = this.y[i] as number;
+    this.fromTX[i] = this.lastTX[i] as number;
+    this.fromTY[i] = this.lastTY[i] as number;
+  }
+
+  /**
+   * Like `follow`, along a Hermite curve: it leaves the segment start along the direction stored
+   * by the previous call and arrives at (tx, ty) along (ux, uy), the unit direction of travel at
+   * the target (0, 0 when unknown: the straight line). A direction against the chord (reversing)
+   * counts backwards. Tangent lengths equal the chord, so equal directions give the straight line
+   * at an even speed. Also sets `dirX/dirY`, the unit tangent at the drawn position.
+   */
+  followCurve(i: number, tx: number, ty: number, ux: number, uy: number, progress: number, maxJump: number): number {
+    if (this.seen[i] !== 1) {
+      this.lastTX[i] = ux;
+      this.lastTY[i] = uy;
+      this.dirX[i] = 0;
+      this.dirY[i] = 0;
+      return this.snap(i, tx, ty);
+    }
+    const fx = this.fromX[i] as number;
+    const fy = this.fromY[i] as number;
+    const cx = tx - fx;
+    const cy = ty - fy;
+    const L2 = cx * cx + cy * cy;
+    if (L2 > maxJump * maxJump) {
+      this.lastTX[i] = ux;
+      this.lastTY[i] = uy;
+      this.dirX[i] = 0;
+      this.dirY[i] = 0;
+      return this.snap(i, tx, ty);
+    }
+    this.lastTX[i] = ux;
+    this.lastTY[i] = uy;
+    const L = Math.sqrt(L2);
+    let nx: number;
+    let ny: number;
+    if (L < 1e-3) {
+      nx = tx;
+      ny = ty;
+      this.dirX[i] = 0;
+      this.dirY[i] = 0;
+    } else {
+      const kx = cx / L;
+      const ky = cy / L;
+      tangent(this.fromTX[i] as number, this.fromTY[i] as number, kx, ky);
+      const ax = TAN[0] as number;
+      const ay = TAN[1] as number;
+      tangent(ux, uy, kx, ky);
+      const bx = TAN[0] as number;
+      const by = TAN[1] as number;
+      const s = progress;
+      const s2 = s * s;
+      const s3 = s2 * s;
+      const h10 = (s3 - 2 * s2 + s) * L;
+      const h01 = -2 * s3 + 3 * s2;
+      const h11 = (s3 - s2) * L;
+      nx = fx + h01 * cx + h10 * ax + h11 * bx;
+      ny = fy + h01 * cy + h10 * ay + h11 * by;
+      const d01 = 6 * s - 6 * s2;
+      const d10 = (3 * s2 - 4 * s + 1) * L;
+      const d11 = (3 * s2 - 2 * s) * L;
+      const dx = d01 * cx + d10 * ax + d11 * bx;
+      const dy = d01 * cy + d10 * ay + d11 * by;
+      const dl = Math.sqrt(dx * dx + dy * dy);
+      this.dirX[i] = dl > 1e-9 ? dx / dl : kx;
+      this.dirY[i] = dl > 1e-9 ? dy / dl : ky;
+    }
+    const mx = nx - (this.x[i] as number);
+    const my = ny - (this.y[i] as number);
+    this.x[i] = nx;
+    this.y[i] = ny;
+    return Math.sqrt(mx * mx + my * my);
   }
 
   /**
@@ -217,6 +309,40 @@ export class SmoothedTracks {
     this.hx[i] = hx * il;
     this.hy[i] = hy * il;
   }
+}
+
+/**
+ * The tangent direction to use at one end of a curve segment with unit chord (kx, ky): the given
+ * direction of travel (flipped when it points against the chord: reversing), blended toward the
+ * chord when it is nearly across it (a sharp mismatch would loop), or the chord when unknown.
+ */
+const TAN = new Float64Array(2);
+function tangent(ux: number, uy: number, kx: number, ky: number): void {
+  const l = Math.sqrt(ux * ux + uy * uy);
+  if (l < 1e-6) {
+    TAN[0] = kx;
+    TAN[1] = ky;
+    return;
+  }
+  let x = ux / l;
+  let y = uy / l;
+  let d = x * kx + y * ky;
+  if (d < 0) {
+    x = -x;
+    y = -y;
+    d = -d;
+  }
+  if (d < 0.5) {
+    // Under 60° from the chord's normal: lean toward the chord so the curve does not loop.
+    const w = (0.5 - d) / 0.5;
+    x = x * (1 - w) + kx * w;
+    y = y * (1 - w) + ky * w;
+    const m = Math.sqrt(x * x + y * y) || 1;
+    x /= m;
+    y /= m;
+  }
+  TAN[0] = x;
+  TAN[1] = y;
 }
 
 /** Deterministic pseudo-random value in [0, 1) from an integer (per-person variation). */

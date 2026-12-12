@@ -39,6 +39,17 @@ export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, 
   const roadMat = matte(pal.road, 9, surface);
   const stallMat = matte(pal.stall, 10);
   const markMat = matte(pal.marking, 11, { roughness: 0.7 });
+  // Flow: lane markings, stall lines and car-park edges glow faintly (the landing page's lines).
+  if (pal.flow) {
+    for (const [m, glow] of [
+      [markMat, 0.55],
+      [stallMat, 0.35],
+      [lotEdgeMat, 0.6],
+    ] as const) {
+      m.emissive.setHex(m === lotEdgeMat ? pal.lotEdge : pal.marking);
+      m.emissiveIntensity = glow;
+    }
+  }
   const boundaryMat = matte(pal.boundary, 12, { emissive: new THREE.Color(pal.boundary), emissiveIntensity: 0.2 });
   const boothMat = matte(pal.booth, 0, { roughness: 0.6 });
   const boothRoofMat = matte(pal.boothRoof);

@@ -7,6 +7,7 @@ import { withTimedEvent } from "../library/scenarios.ts";
 // Type-only: PixiJS and uPlot are loaded on demand, so they stay out of the main chunk.
 import type { FrameStats } from "../render/VenueRenderer.ts";
 import { storeMapMode, storedMapMode, webglAvailable, type CameraPresetName, type MapMode, type MapView } from "../render/mapView.ts";
+import { storeLook3D, storedLook3D, type Look3D } from "../render3d/look.ts";
 import { formatBytesPerSecond, formatCount, formatDuration, formatRelativeClock } from "../sim/format.ts";
 import { MAX_LANES, headlines, laneLabel, withExtraLane, worstLane } from "../sim/headline.ts";
 import { describeParameters, elementName } from "../sim/parameters.ts";
@@ -104,6 +105,12 @@ const IconClose = () => (
     <path d="M6 6l12 12M18 6L6 18" />
   </Glyph>
 );
+const IconSun = () => (
+  <Glyph>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </Glyph>
+);
 const PRESET_ICONS: Record<CameraPresetName, () => React.JSX.Element> = { overview: IconOverview, top: IconTop, worstQueue: IconWorstQueue };
 
 export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun, welcome = null }: SimulationViewProps) {
@@ -135,6 +142,14 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
   // 3D (three.js) by default, 2D floor plan on request or without WebGL2 (D-079).
   const [mapMode, setMapMode] = useState<MapMode>(() => (typeof window === "undefined" || !webglAvailable() ? "2d" : storedMapMode()));
   const goToPreset = useCallback((p: CameraPresetName) => rendererRef.current?.goTo?.(p), []);
+  // The 3D look: the night "flow" scene by default, daylight on request (D-083 R8).
+  const [look3d, setLook3d] = useState<Look3D>(() => (typeof window === "undefined" ? "flow" : storedLook3D()));
+  const toggleDaylight = () => {
+    const next: Look3D = look3d === "daylight" ? "flow" : "daylight";
+    setLook3d(next);
+    storeLook3D(next);
+    rendererRef.current?.setLook?.(next);
+  };
   const chooseMapMode = (m: MapMode) => {
     setMapMode(m);
     storeMapMode(m);
@@ -470,6 +485,9 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   );
                 })}
               </div>
+              <button type="button" className={`${btnIcon} size-7 ${look3d === "daylight" ? "bg-accent-soft text-accent" : ""}`} aria-pressed={look3d === "daylight"} onClick={toggleDaylight} aria-label={strings.controls.view3d.daylight} title={strings.controls.view3d.daylightHint}>
+                <IconSun />
+              </button>
             </>
           )}
           {showMap && (
