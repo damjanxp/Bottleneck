@@ -62,7 +62,7 @@ export function ScanLogView({ venueId, entries, onApply }: { venueId: string; en
       <section className={`${panel} bg-flow relative overflow-hidden`} aria-labelledby="scanlog-heading">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="min-w-0 flex-1">
-            <h2 id="scanlog-heading" className="font-display text-xl font-semibold tracking-tight">
+            <h2 id="scanlog-heading" className="font-display text-2xl font-semibold tracking-tight">
               {S.heading}
             </h2>
             <p className="mt-1 text-sm text-muted">{S.intro}</p>

@@ -563,7 +563,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.step(STEP_TICKS)} disabled={stepDisabled} aria-label={strings.controls.step} title={strings.controls.stepHint}>
                 <IconStep />
               </button>
-              <button type="button" className={`${btnIcon} font-mono text-[11px] font-semibold`} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} aria-label={strings.controls.plusMinute} title={strings.controls.plusMinuteHint}>
+              <button type="button" className={`${btnIcon} font-mono text-xs font-semibold`} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} aria-label={strings.controls.plusMinute} title={strings.controls.plusMinuteHint}>
                 +1m
               </button>
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.restart()} disabled={!loaded} aria-label={strings.controls.restart} title={strings.controls.restart}>
@@ -595,7 +595,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
             </div>
             {loaded && (
               <div className="flex items-center gap-3">
-                <span className="w-14 shrink-0 font-mono text-[11px] text-subtle tabular">{formatRelativeClock(loaded.startTime, clock.anchor, clock.fixedStart)}</span>
+                <span className="w-14 shrink-0 font-mono text-xs text-subtle tabular">{formatRelativeClock(loaded.startTime, clock.anchor, clock.fixedStart)}</span>
                 <input
                   type="range"
                   aria-label={strings.controls.scrubber}
@@ -607,7 +607,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   onChange={(e) => onScrub(Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-accent"
                 />
-                <span className="w-14 shrink-0 text-right font-mono text-[11px] text-subtle tabular">{formatRelativeClock(loaded.endTime, clock.anchor, clock.fixedStart)}</span>
+                <span className="w-14 shrink-0 text-right font-mono text-xs text-subtle tabular">{formatRelativeClock(loaded.endTime, clock.anchor, clock.fixedStart)}</span>
               </div>
             )}
             {seek && (
@@ -713,7 +713,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
           )}
         </Section>
         {paramRows.length > 0 && <ParametersList rows={paramRows} />}
-        {venue.attribution && <p className="px-1 text-[11px] text-subtle">{venue.attribution}</p>}
+        {venue.attribution && <p className="px-1 text-xs text-subtle">{venue.attribution}</p>}
         {!showMap && perf && <PerfOverlay controller={controllerRef} renderer={rendererRef} stats={stats} agentCount={loaded?.agentCount ?? 0} />}
       </aside>
     </div>
@@ -730,7 +730,7 @@ function PerfOverlay({ controller, renderer, stats, agentCount }: { controller: 
   const P = strings.perf;
   const ms = (v: number | undefined) => (v === undefined ? "–" : v.toFixed(1));
   return (
-    <div className={`${overlay} pointer-events-none absolute top-16 right-3 px-3 py-2 font-mono text-[11px] text-muted tabular`} aria-label={P.heading}>
+    <div className={`${overlay} pointer-events-none absolute top-16 right-3 px-3 py-2 font-mono text-xs text-muted tabular`} aria-label={P.heading}>
       <div>
         {P.agents}: {formatCount(agentCount)}
       </div>

@@ -20,6 +20,9 @@
  *   eyebrow, pressure-bar, queue-loader. The design brief explains when to use each.
  */
 @theme inline {
+  /* Type scale (D-083 R7): display 40/48, h1 24 (text-2xl), h2 18 (text-lg), body 14 (text-sm), caption 12 (text-xs, mono eyebrow). */
+  --text-display: 2.5rem;
+  --text-display--line-height: 3rem;
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: "Space Grotesk Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
@@ -222,9 +225,9 @@ select optgroup {
 /* Section label: mono, small caps-like, quiet. */
 @utility eyebrow {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--subtle);
 }
@@ -336,4 +339,22 @@ select optgroup {
 }
 .chart-host .u-select {
   background: rgb(34 211 238 / 0.08);
+}
+
+/* Section transition (D-083 R7): a 150 ms fade when the page changes, none under reduced motion. */
+@keyframes section-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.section-fade {
+  animation: section-in 150ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-fade {
+    animation: none;
+  }
 }

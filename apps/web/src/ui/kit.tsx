@@ -18,7 +18,7 @@ export function PressureMeter({ u, level, caption, className = "" }: { u: number
   return (
     <div className={className} data-level={level}>
       <div className="pressure-bar" style={pressureStyle(Math.max(0.04, u))} />
-      <div className="mt-1 flex justify-between gap-2 font-mono text-[10.5px]">
+      <div className="mt-1 flex justify-between gap-2 font-mono text-xs">
         <span className={pressureText[level]}>{levelWord(level)}</span>
         {caption !== undefined && <span className="text-subtle tabular">{caption}</span>}
       </div>
@@ -31,7 +31,7 @@ export function Kpi({ value, unit, label, level, small = false, className = "" }
   return (
     <div className={`min-w-0 ${className}`}>
       {label && <p className={eyebrow}>{label}</p>}
-      <p className={`${label ? "mt-1.5" : ""} font-display ${small ? "text-xl" : "text-3xl"} leading-none font-semibold tracking-tight tabular ${level === undefined ? "text-fg" : pressureText[level]}`}>
+      <p className={`${label ? "mt-1.5" : ""} font-display ${small ? "text-lg" : "text-display"} leading-none font-semibold tracking-tight tabular ${level === undefined ? "text-fg" : pressureText[level]}`}>
         {value}
         {unit && <span className="ml-1 font-sans text-sm font-medium text-muted">{unit}</span>}
       </p>
@@ -84,7 +84,7 @@ export function LosBar({ seconds }: { seconds: readonly number[] }) {
           return share > 0 ? <span key={l.letter} className={`${pressureBg[l.level]} ${i === 0 ? "opacity-60" : ""}`} style={{ width: `${share * 100}%` }} /> : null;
         })}
       </div>
-      <div className="mt-1 flex justify-between font-mono text-[10.5px] text-subtle">
+      <div className="mt-1 flex justify-between font-mono text-xs text-subtle">
         {LOS.map((l) => (
           <span key={l.letter} className={pressureText[l.level]}>
             {l.letter}
