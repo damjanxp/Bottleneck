@@ -3,7 +3,8 @@
  * round's engine rules as they land (crowd movement, groups, queues).
  */
 import { describe, expect, it } from "vitest";
-import { AgentState, PersonKind, SnapshotField, createRun, diamondAngle, headingFromDiamond, snapshotLength } from "../src/index.ts";
+import { Activity, AgentState, PersonKind, SnapshotField, createRun, diamondAngle, headingFromDiamond, snapshotLength } from "../src/index.ts";
+import { formationSlot } from "../src/behaviour.ts";
 import type { Scenario, Venue } from "@bottleneck/schema";
 import { scenarioMinimal, venueMinimal } from "./runFixtures.ts";
 
@@ -163,4 +164,57 @@ describe("moving through a crowd (D-083 R2)", () => {
     expect(phiSum / samples).toBeGreaterThan(0.5);
     expect(rhoSum / samples).toBeLessThan(1.5);
   }, 240_000);
+});
+
+describe("groups (D-083 R3)", () => {
+  it("formations by density: abreast when sparse, V or U at medium density, file when dense", () => {
+    const out = new Float64Array(2);
+    const slot = (size: number, k: number, rho: number) => (formationSlot(size, k, rho, out), [out[0]!, out[1]!]);
+    expect(slot(2, 1, 0.1)).toEqual([0, 0.75]);
+    expect(slot(3, 1, 0.6)[0]).toBeGreaterThan(0);
+    expect(slot(3, 2, 0.6)[0]).toBeGreaterThan(0);
+    expect(slot(4, 2, 0.6)[0]).toBeGreaterThan(0);
+    expect(slot(3, 2, 2)).toEqual([-1.8, 0]);
+    expect(slot(4, 3, 2)).toEqual([-0.9, 0.6]);
+  });
+
+  it("pairs walk side by side when there is room", () => {
+    const { departures: _d, ...oneWay } = counterFlow;
+    const run = createRun(corridor, { ...oneWay, attendance: 400, parameters: { groupSizes: [0, 1] } });
+    const a = run.debug.agents;
+    let side = 0;
+    let behind = 0;
+    for (let t = 0; t < 30000 && !run.done; t++) {
+      run.step();
+      if (t % 40 !== 0) continue;
+      for (let i = 0; i < run.agentCount; i++) {
+        const leader = a.group[i]!;
+        if (leader === i || a.state[i] !== AgentState.Walking || a.state[leader] !== AgentState.Walking || a.x[i]! < 30 || a.x[i]! > 90) continue;
+        const v = Math.hypot(a.vx[leader]!, a.vy[leader]!);
+        if (v < 0.5) continue;
+        const ux = a.vx[leader]! / v;
+        const uy = a.vy[leader]! / v;
+        const dx = a.x[i]! - a.x[leader]!;
+        const dy = a.y[i]! - a.y[leader]!;
+        if (Math.hypot(dx, dy) > 3) continue;
+        side += Math.abs(dx * -uy + dy * ux);
+        behind += Math.abs(dx * ux + dy * uy);
+      }
+    }
+    // Measured when written: summed sideways offset 762 m against 550 m along the way.
+    expect(side).toBeGreaterThan(50);
+    expect(side).toBeGreaterThan(1.2 * behind);
+  }, 120_000);
+
+  it("a group split by the gates waits behind them for the rest, then everyone gets in", () => {
+    const run = createRun(venueMinimal, { ...scenarioMinimal, timedEvents: [] });
+    const a = run.debug.agents;
+    let waiting = 0;
+    while (!run.done) {
+      run.step();
+      for (let i = 0; i < run.agentCount; i++) if (a.state[i] === AgentState.Walking && a.activity[i] === Activity.WaitingForSomeone && a.x[i]! > 40) waiting++;
+    }
+    expect(run.drained).toBe(true);
+    expect(waiting).toBeGreaterThan(100);
+  }, 120_000);
 });

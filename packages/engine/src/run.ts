@@ -90,7 +90,7 @@ import type {
 } from "@bottleneck/schema";
 import { Activity as ActivityEnum, Pace as PaceEnum, PersonKind as PersonKindEnum } from "./activity.ts";
 import { AGENT_ARRAYS, AGENT_STATE_COUNT, AgentState as AgentStateEnum, AgentStore, Mode as ModeEnum, Stage as StageEnum } from "./agents.ts";
-import { MIN_ACTIVITY_HOLD, choosePointsOfInterest, doorPositions, lineOfSight, meanderKnot, smooth, type BehaviourSettings } from "./behaviour.ts";
+import { MIN_ACTIVITY_HOLD, choosePointsOfInterest, doorPositions, formationSlot, lineOfSight, meanderKnot, smooth, type BehaviourSettings } from "./behaviour.ts";
 import { PiecewiseLinearCurve, resolveArrivalPoints, resolveDeparturePoints } from "./arrivals.ts";
 import { DensityGrid } from "./density.ts";
 import { exp } from "./detmath.ts";
@@ -498,20 +498,23 @@ const POI_LOOKED = 128;
 /** Group cohesion: lags (m, along the shared field) beyond this are not walking together. */
 const COHESION_RANGE = 30;
 /** A follower this far behind its leader speeds up, this far ahead slows; a leader slows for a follower this far behind. */
-const COHESION_BEHIND = 2.5;
-const COHESION_AHEAD = 1.5;
-const COHESION_WAIT = 3;
+const COHESION_WAIT = 1.5;
 /** Factors: a follower catching up, a follower ahead, a leader with followers behind. */
-const CATCH_UP = 1.2;
+const CATCH_UP = 1.3;
 const HOLD_BACK = 0.6;
-const LEADER_SLOW = 0.75;
+const LEADER_SLOW = 0.7;
 /** Nobody stops (phone, looking around) in their first seconds on the site: not where others arrive. */
 const SETTLE_TIME = 15;
 /** A follower within this distance (m, squared) of its stopped leader stops with it. */
 const GROUP_NEAR_2 = 3 * 3;
-/** Pull of a follower towards its leader: fraction of the offset, beyond GROUP_PULL_FROM metres. */
-const GROUP_PULL = 0.4;
-const GROUP_PULL_FROM = 1.2;
+/** Formations (D-083 R3): pull towards one's place (fraction of the offset), speed gain per metre off it, a child's hand offset, file spacing. */
+const FORMATION_PULL = 0.6;
+const FORMATION_GAIN = 0.8;
+const HAND_SIDE = 0.45;
+const FILE_GAP = 0.9;
+/** Regrouping behind the gates (D-083 R3): walk this far past the gates, then wait at most REGROUP_MAX seconds for the rest. */
+const REGROUP_WALK = 6;
+const REGROUP_MAX = 180;
 /** Two parts of a meet-up have met within this distance (m, squared). */
 const MEET_RADIUS_2 = 4 * 4;
 /** Overlap-correction passes per tick (Gauss-Seidel, id order). */
@@ -678,6 +681,12 @@ class PedestrianRun implements Run {
   /** Per tick: a follower's lag behind its leader along their shared field (NaN: not walking together), a leader's largest follower lag. */
   private readonly lag: Float64Array;
   private readonly behind: Float64Array;
+  /** Formation place of each follower this tick (forward, right; m) and scratch for formationSlot(). */
+  private readonly slotF: Float64Array;
+  private readonly slotL: Float64Array;
+  private readonly slotOut = new Float64Array(2);
+  /** Children in each group, by leader id. */
+  private readonly groupKids: Uint8Array;
   /** Sideways offset (m) and pull towards the leader for the next follow() of a walker; reset by it. */
   private lateral = 0;
   private pullX = 0;
@@ -894,6 +903,10 @@ class PedestrianRun implements Run {
     this.meanderA = new Float64Array(n);
     this.meanderB = new Float64Array(n);
     this.lag = new Float64Array(n).fill(NaN);
+    this.slotF = new Float64Array(n);
+    this.slotL = new Float64Array(n);
+    this.groupKids = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (agents.kind[i] === PersonKind.Child) this.groupKids[agents.group[i] as number] = (this.groupKids[agents.group[i] as number] as number) + 1;
     this.behind = new Float64Array(n);
     this.groupLane = new Int32Array(2 * n).fill(-1);
     this.groupLaneSet = new Int32Array(2 * n).fill(-1);
@@ -1417,10 +1430,13 @@ class PedestrianRun implements Run {
     } else {
       a.stage[agent] = Stage.Inside;
       a.mode[agent] = Mode.ToDestination;
-      if (this.model.destinationField.distanceAt(this.model.grid.cellAt(geom.exitX, geom.exitY)) === Infinity) {
+      const toGo = this.model.destinationField.distanceAt(this.model.grid.cellAt(geom.exitX, geom.exitY));
+      if (toGo === Infinity) {
         this.turnAway(agent);
         return;
       }
+      // Through ahead of the rest of the group: walk a few metres on and wait for them (D-083 R3).
+      if (this.othersBeforeGates(agent) && toGo > REGROUP_WALK) a.regroupAt[agent] = toGo - REGROUP_WALK;
     }
     this.setState(agent, AgentState.Walking);
   }
@@ -2023,6 +2039,15 @@ class PedestrianRun implements Run {
       const y0 = a.y[i] as number;
       const v0 = a.freeSpeed[i] as number;
       const mode = a.mode[i] as number;
+      if (mode === Mode.ToDestination && (a.regroupAt[i] as number) >= 0) {
+        // Through the gates ahead of the group: stop out of the way once far enough past them.
+        const cell = grid.cellAt(x0, y0);
+        if (m.destinationField.distanceAt(cell) <= (a.regroupAt[i] as number)) {
+          a.regroupAt[i] = -1;
+          a.haltUntil[i] = this.sim.now + REGROUP_MAX;
+          this.setActivity(i, Activity.WaitingForSomeone, this.sim.now + REGROUP_MAX);
+        }
+      }
       if (mode === Mode.Approach || mode === Mode.ToDestination) {
         // A planned stop (phone, looking around, waiting, greeting, a group waiting): standing is progress.
         if (this.halted(i)) {
@@ -2319,8 +2344,13 @@ class PedestrianRun implements Run {
   private walkSpeed(i: number, v0: number): number {
     let f = this.agents.activity[i] === Activity.Phone ? this.beh.phoneSpeedFactor : 1;
     const lag = this.lag[i] as number;
-    if (lag > COHESION_BEHIND) f *= CATCH_UP;
-    else if (lag < -COHESION_AHEAD) f *= HOLD_BACK;
+    if (lag === lag) {
+      // Keep one's place in the formation: faster when behind it, slower when ahead.
+      let g = 1 + FORMATION_GAIN * (lag + (this.slotF[i] as number));
+      if (g > CATCH_UP) g = CATCH_UP;
+      else if (g < HOLD_BACK) g = HOLD_BACK;
+      f *= g;
+    }
     const behind = this.behind[i] as number;
     if (behind > COHESION_WAIT) f *= LEADER_SLOW;
     const v = v0 * f;
@@ -2333,14 +2363,47 @@ class PedestrianRun implements Run {
     this.lateral = this.meander(i);
     const lag = this.lag[i] as number;
     if (lag === lag) {
+      // A follower steers to its place in the formation (D-083 R3), relative to where its leader
+      // faces; a place that is not walkable (a wall beside a narrow path) becomes the leader's line.
       const leader = a.group[i] as number;
-      const dx = (a.x[leader] as number) - (a.x[i] as number);
-      const dy = (a.y[leader] as number) - (a.y[i] as number);
-      const d2 = dx * dx + dy * dy;
-      if (d2 > GROUP_PULL_FROM * GROUP_PULL_FROM) {
-        this.pullX = dx * GROUP_PULL;
-        this.pullY = dy * GROUP_PULL;
+      const hx = a.headX[leader] as number;
+      const hy = a.headY[leader] as number;
+      const f = this.slotF[i] as number;
+      const r = this.slotL[i] as number;
+      let tx = (a.x[leader] as number) + hx * f - hy * r;
+      let ty = (a.y[leader] as number) + hy * f + hx * r;
+      if (!this.model.grid.isWalkableAt(tx, ty)) {
+        tx = (a.x[leader] as number) + hx * f;
+        ty = (a.y[leader] as number) + hy * f;
       }
+      this.lateral = 0;
+      this.pullX = (tx - (a.x[i] as number)) * FORMATION_PULL;
+      this.pullY = (ty - (a.y[i] as number)) * FORMATION_PULL;
+    }
+  }
+
+  /**
+   * Member i's place relative to its leader (slotF forward, slotL to the right, metres; D-083 R3):
+   * a child holds its adult's hand (beside the leader, the second child on the other side); the
+   * other adults of a family walk behind; any other group takes the formation of formationSlot()
+   * for the density where the leader walks.
+   */
+  private formation(i: number, leader: number): void {
+    const a = this.agents;
+    const size = this.groupSize[leader] as number;
+    const kids = this.groupKids[leader] as number;
+    const k = i - leader;
+    if (a.kind[i] === PersonKind.Child) {
+      this.slotF[i] = 0;
+      this.slotL[i] = k - (size - kids) === 0 ? HAND_SIDE : -HAND_SIDE;
+    } else if (kids > 0) {
+      this.slotF[i] = -FILE_GAP * k;
+      this.slotL[i] = 0;
+    } else {
+      const dens = this.densityGrid;
+      formationSlot(size, k, dens.density[dens.cellAt(a.x[leader] as number, a.y[leader] as number)] as number, this.slotOut);
+      this.slotF[i] = this.slotOut[0] as number;
+      this.slotL[i] = this.slotOut[1] as number;
     }
   }
 
@@ -2397,6 +2460,38 @@ class PedestrianRun implements Run {
       // Looked: on to the next point of interest, or to the lanes.
       a.poiLeft[i] = 0;
       a.poi[i] = (left & 1) === 1 ? this.pickPoi(i, poi, 1) : -1;
+    }
+  }
+
+  /** True if a member of i's group (other than i) has not yet come through the gates (and has not left or given up). */
+  private othersBeforeGates(i: number): boolean {
+    const a = this.agents;
+    const leader = a.group[i] as number;
+    const size = this.groupSize[leader] as number;
+    if (size < 2) return false;
+    for (let j = leader; j < leader + size; j++) {
+      if (j === i || (a.stage[j] as number) >= Stage.Inside) continue;
+      const st = a.state[j] as number;
+      if (st === AgentState.Pending || st === AgentState.Walking || st === AgentState.Queuing || st === AgentState.InService) return true;
+    }
+    return false;
+  }
+
+  /** Ends the wait behind the gates of i's group: everyone of it standing there goes on. */
+  private endRegroup(i: number): void {
+    const a = this.agents;
+    const now = this.sim.now;
+    const leader = a.group[i] as number;
+    const size = this.groupSize[leader] as number;
+    for (let j = leader; j < leader + size; j++) {
+      if (j !== i && (a.regroupAt[j] as number) >= 0) continue;
+      if (j !== i && !((a.regroupAt[j] as number) < 0)) {
+        // A member who joined the waiting group (standing with its leader) goes on too.
+        if (a.state[j] !== AgentState.Walking || a.mode[j] !== Mode.ToDestination || (a.haltUntil[j] as number) <= now) continue;
+      }
+      a.regroupAt[j] = NaN;
+      if ((a.haltUntil[j] as number) > now) a.haltUntil[j] = now;
+      if (a.activity[j] === Activity.WaitingForSomeone) a.actUntil[j] = now;
     }
   }
 
@@ -2539,6 +2634,8 @@ class PedestrianRun implements Run {
       const st = a.state[i] as number;
       if (st !== AgentState.Walking && st !== AgentState.Queuing && st !== AgentState.InService) continue;
       if (a.meet[i] === 1 && a.group[i] === i) this.checkMeeting(i);
+      // Waiting behind the gates for the rest of the group: go on once nobody is left before them.
+      if ((a.regroupAt[i] as number) < 0 && (now >= (a.haltUntil[i] as number) || !this.othersBeforeGates(i))) this.endRegroup(i);
       if (now >= (a.actUntil[i] as number)) this.nextActivity(i);
       if (st !== AgentState.Walking) continue;
       const mode = a.mode[i] as number;
@@ -2553,10 +2650,18 @@ class PedestrianRun implements Run {
       const di = field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number));
       const dl = field.distanceAt(grid.cellAt(a.x[leader] as number, a.y[leader] as number));
       if (di === Infinity || dl === Infinity) continue;
-      const lag = di - dl;
+      let lag = di - dl;
       if (lag > COHESION_RANGE || lag < -COHESION_RANGE) continue;
+      // Close by, measure along the leader's facing (the field's distances are cell-coarse).
+      const ox = (a.x[i] as number) - (a.x[leader] as number);
+      const oy = (a.y[i] as number) - (a.y[leader] as number);
+      if (ox * ox + oy * oy < 25) lag = -(ox * (a.headX[leader] as number) + oy * (a.headY[leader] as number));
       this.lag[i] = lag;
-      if (lag > (this.behind[leader] as number)) this.behind[leader] = lag;
+      // Where in the group's formation this member walks (D-083 R3); the leader slows for whoever
+      // falls behind their place.
+      this.formation(i, leader);
+      const err = lag + (this.slotF[i] as number);
+      if (err > (this.behind[leader] as number)) this.behind[leader] = err;
       const dx = (a.x[leader] as number) - (a.x[i] as number);
       const dy = (a.y[leader] as number) - (a.y[i] as number);
       const leaderHalt = a.haltUntil[leader] as number;
