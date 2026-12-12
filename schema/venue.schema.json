@@ -201,6 +201,12 @@
         },
         "polygon": {
           "$ref": "common.schema.json#/definitions/Polygon"
+        },
+        "speedFactor": {
+          "description": "Free walking speed on this area relative to level ground, for steps (about 0.6) and ramps (about 0.9). Default 1. Where areas overlap, the later one in the list wins.",
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 1.5
         }
       }
     },

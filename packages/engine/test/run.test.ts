@@ -108,8 +108,9 @@ describe("the minimal fixture run", () => {
       expect(m.littleLawError).toBeLessThan(1e-9);
       if (m.started === 0) continue;
       if (m.queuedAtWindowEnd > 0) {
-        // Only possible on a lane that failed with people queued (they were moved to other lanes).
-        expect(run.laneStates()[lane.laneId]!.failed).toBe(true);
+        // Someone was still queued at the lane's last service start and was never served there: the
+        // lane failed with people queued (they were moved to other lanes), or the last of them
+        // switched to another lane (jockeying, D-083 R4). Little's law above still holds exactly.
         continue;
       }
       const L = m.meanQueue;

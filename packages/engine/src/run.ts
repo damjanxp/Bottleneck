@@ -457,15 +457,37 @@ const QUEUE_AHEAD = 1;
 const QUEUE_LEFT = 2;
 const QUEUE_RIGHT = 4;
 /** People closer than this (centre to centre) and closing in bend a walker's path. */
-const AVOID_RADIUS = 1.0;
-const AVOID_RADIUS_2 = AVOID_RADIUS * AVOID_RADIUS;
-/** Weights of the sideways step, the slow-down and the push out of contact in steering. */
-const AVOID_SIDE = 0.8;
-const AVOID_BRAKE = 0.8;
+/** Anticipation (D-083 R2): neighbours within this range count (m), scanned ring by ring of hash cells. */
+const AVOID_RANGE = 4;
+const AVOID_RANGE_2 = AVOID_RANGE * AVOID_RANGE;
+const AVOID_RINGS = 4;
+/** Stop widening the scan once this many neighbours are in range (a dense crowd: the near ones matter). */
+const AVOID_SCAN = 24;
+/** Time-to-collision law (Karamouzas et al. 2014): strength k, decay τ₀ (s), horizon (s), most urgent neighbours counted. */
+const TTC_K = 1.5;
+const TTC_TAU0 = 3;
+const TTC_HORIZON = 3;
+const TTC_COUNT = 6;
+/** Share of a straight-back push turned into a step aside. */
+const TTC_SIDE = 0.8;
+/** Share of a straight-back push kept as braking. */
+const TTC_BACK_KEEP = 0.3;
+/** Head-on passing: someone walking at us within ~15° of our line, nearly dead ahead, is passed on the right. */
+const HEAD_ON_COS = 0.966;
+const HEAD_ON_SIDE = 0.35;
+const KEEP_RIGHT = 0.1;
+/** Following (anticipation velocity model): within 2 m ahead, walking within 30° of our direction. */
+const FOLLOW_RANGE_2 = 2 * 2;
+const FOLLOW_COS_2 = 0.866 * 0.866;
+const FOLLOW_PULL = 0.3;
+/** Following only when a collision is this close (s): the way ahead is blocked. */
+const FOLLOW_WHEN = 1.5;
+/** Weight of the push out of contact in steering. */
 const AVOID_PUSH = 0.5;
-/** Steering weights of someone in a hurry (behaviour.ts item 1): less braking, more stepping aside. */
+/** Someone in a hurry (behaviour.ts item 1) brakes this much less for others. */
 const HURRIED_BRAKE = 0.5;
-const HURRIED_SIDE = 1.0;
+/** Density ahead (D-083 R2): a walker's speed follows the density this far ahead along its way (m). */
+const DENSITY_AHEAD = 1.5;
 // Realistic behaviour (behaviour.ts, D-081).
 /** Largest sideways shift (m) of a walker's target from meander and group pull together. */
 const MAX_LATERAL = 0.8;
@@ -626,6 +648,9 @@ class PedestrianRun implements Run {
   /** Direction of the field at the agent, from queuedBehind(). */
   private dirX = 0;
   private dirY = 0;
+  /** Scratch of steer(): the most urgent neighbours' times to collision and ids. */
+  private readonly topT = new Float64Array(TTC_COUNT);
+  private readonly topJ = new Int32Array(TTC_COUNT);
   /** Output of steer(). */
   private steerX = 0;
   private steerY = 0;
@@ -1987,7 +2012,6 @@ class PedestrianRun implements Run {
     const a = this.agents;
     const m = this.model;
     const grid = m.grid;
-    const dens = this.densityGrid;
     let walkedSomewhere = false;
     this.behaviourTick();
     this.beginPersonalSpace();
@@ -2006,7 +2030,7 @@ class PedestrianRun implements Run {
           continue;
         }
         const field = this.walkField(i);
-        const factor = dens.speedFactor[dens.cellAt(x0, y0)] as number;
+        const factor = this.aheadFactor(i, field);
         this.prepareWalk(i);
         if (this.follow(i, field, this.walkSpeed(i, v0) * factor)) walkedSomewhere = true;
         if (mode === Mode.Approach) this.afterApproachStep(i, field);
@@ -2020,7 +2044,7 @@ class PedestrianRun implements Run {
         const geom = m.lanes[a.lane[i] as number] as LaneGeometry;
         const pos = Math.max(0, a.queuePos[i] as number);
         const dist = geom.field.distanceAt(grid.cellAt(x0, y0));
-        const factor = dens.speedFactor[dens.cellAt(x0, y0)] as number;
+        const factor = this.aheadFactor(i, geom.field);
         if (pos < geom.capacity) {
           if (dist > ARRIVE_AT_LINE) this.follow(i, geom.field, v0 * factor);
           else this.still(i);
@@ -2089,7 +2113,7 @@ class PedestrianRun implements Run {
           continue;
         }
         const field = mode === Mode.ToHome ? (this.homeFields[a.source[i] as number] as FlowField) : (this.lotFields[(this.world as VehicleWorld).lotOfCar(a.car[i] as number)] as FlowField);
-        const factor = dens.speedFactor[dens.cellAt(x0, y0)] as number;
+        const factor = this.aheadFactor(i, field);
         this.prepareWalk(i);
         if (this.follow(i, field, this.walkSpeed(i, v0) * factor)) walkedSomewhere = true;
         if (field.distanceAt(grid.cellAt(a.x[i] as number, a.y[i] as number)) === 0) {
@@ -2254,6 +2278,34 @@ class PedestrianRun implements Run {
     const poi = a.poi[i] as number;
     if (poi >= 0) return this.poiFields[poi] as FlowField;
     return (this.model.stageSets[a.stageSet[i] as number] as { field: FlowField }).field;
+  }
+
+  /**
+   * Speed factor of a walker following `field` (D-083 R2): Weidmann's factor at the density
+   * DENSITY_AHEAD metres ahead along its way (not around it, so someone at the edge of a crowd who
+   * walks away from it is not slowed by the people behind), times the walkable area's own speed
+   * factor (steps, ramps).
+   */
+  private aheadFactor(i: number, field: FlowField): number {
+    const a = this.agents;
+    const grid = this.model.grid;
+    const dens = this.densityGrid;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    const cell = grid.cellAt(x, y);
+    const next = cell >= 0 ? (field.next[cell] ?? -1) : -1;
+    let ax = x;
+    let ay = y;
+    if (next >= 0) {
+      const dx = grid.centreX(next) - x;
+      const dy = grid.centreY(next) - y;
+      const len = Math.sqrt(dx * dx + dy * dy);
+      if (len > 1e-9) {
+        ax = x + (dx / len) * DENSITY_AHEAD;
+        ay = y + (dy / len) * DENSITY_AHEAD;
+      }
+    }
+    return (dens.speedFactor[dens.cellAt(ax, ay)] as number) * grid.speedAt(x, y);
   }
 
   /** True (and the agent stands still) during a planned stop. */
@@ -2560,83 +2612,187 @@ class PedestrianRun implements Run {
   }
 
   /**
-   * Bends the unit direction (ux, uy) of agent i, walking at `speed`, around the people just ahead
-   * (crowd.ts); writes the result (length at most 1) to steerX, steerY.
+   * Bends the unit direction (ux, uy) of agent i, walking at `speed`, around the people it would
+   * run into (crowd.ts); writes the result (length at most 1) to steerX, steerY.
+   *
+   * Anticipation (D-083 R2, after Karamouzas, Skinner & Guy 2014): for each neighbour within
+   * AVOID_RANGE, the time to collision τ of the two bodies (discs of radius rᵢ + rⱼ) from the
+   * relative position and velocity. The TTC_COUNT neighbours with the smallest τ < TTC_HORIZON push
+   * i away from where the other will be at that moment, with strength TTC_K · e^(−τ/τ₀) / τ²
+   * (m/s, at most i's speed): people start to swerve about 1.5–3 s before they would meet, not
+   * at the last metre. Someone dead ahead walking the other way is passed keeping to the right
+   * (a small bias). A person whose way is blocked steps in behind someone walking the same way
+   * just ahead (following, after the anticipation velocity model of Xu, Chraibi & Seyfried 2021),
+   * so counter-flows form lanes by themselves. Bodies already overlapping are pushed apart.
    */
   private steer(i: number, ux: number, uy: number, speed: number): void {
     const a = this.agents;
     this.steerX = ux;
     this.steerY = uy;
-    if ((a.stuck[i] as number) < 0) return;
+    if ((a.stuck[i] as number) < 0 || speed < 0.05) return;
     const h = this.hash;
     const start = h.start;
     const count = h.count;
     const items = h.items;
     const x = a.x[i] as number;
     const y = a.y[i] as number;
+    const radI = a.radius[i] as number;
     // Right-hand side of the walking direction in the y-down picture.
     const px = -uy;
     const py = ux;
-    let side = 0;
-    let brake = 0;
+    const vxi = ux * speed;
+    const vyi = uy * speed;
     let pushX = 0;
     let pushY = 0;
     let seen = 0;
+    let topN = 0;
+    const topT = this.topT;
+    const topJ = this.topJ;
+    let followJ = -1;
+    let followD = Infinity;
     const cx = h.col(x);
     const cy = h.row(y);
-    const c0 = cx > 0 ? cx - 1 : 0;
-    const c1 = cx < h.cols - 1 ? cx + 1 : cx;
-    const r0 = cy > 0 ? cy - 1 : 0;
-    const r1 = cy < h.rows - 1 ? cy + 1 : cy;
-    const slow = speed > 0.1 ? speed : 0.1;
     // Someone committed to a lane does not wait for committed people further back in their FIFOs:
     // they make way (resolveOverlaps).
     const committed = this.rank[i] === RANK_COMMITTED;
     const myPos = a.queuePos[i] as number;
-    scan: for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const cell = r * h.cols + c;
-        const first = start[cell] as number;
-        const end = first + (count[cell] as number);
-        for (let p = first; p < end; p++) {
-          const j = items[p] as number;
-          if (j === i || (a.stuck[j] as number) < 0) continue;
-          if (committed && this.rank[j] === RANK_COMMITTED && (a.queuePos[j] as number) > myPos) continue;
-          const rx = (a.x[j] as number) - x;
-          const ry = (a.y[j] as number) - y;
-          const d2 = rx * rx + ry * ry;
-          if (d2 >= AVOID_RADIUS_2 || d2 < 1e-12) continue;
-          if (++seen > MAX_NEIGHBOURS) break scan;
-          const d = Math.sqrt(d2);
-          if (d < PERSONAL_SPACE) {
-            const f = (PERSONAL_SPACE - d) / (PERSONAL_SPACE * d);
-            pushX -= rx * f;
-            pushY -= ry * f;
+    // Rings of hash cells around i, nearest first; a crowded neighbourhood stops the scan early.
+    for (let ring = 0; ring <= AVOID_RINGS && seen < AVOID_SCAN; ring++) {
+      const r0 = cy - ring;
+      const r1 = cy + ring;
+      for (let r = r0 < 0 ? 0 : r0; r <= r1 && r < h.rows; r++) {
+        // Whole rows at the top and bottom of the ring, only its two ends in between.
+        const c0 = cx - ring;
+        const c1 = cx + ring;
+        const stepC = r === r0 || r === r1 ? 1 : c1 - c0;
+        for (let c = c0; c <= c1; c += stepC) {
+          if (c < 0 || c >= h.cols) continue;
+          const cell = r * h.cols + c;
+          const first = start[cell] as number;
+          const end = first + (count[cell] as number);
+          for (let p = first; p < end; p++) {
+            const j = items[p] as number;
+            if (j === i || (a.stuck[j] as number) < 0) continue;
+            if (committed && this.rank[j] === RANK_COMMITTED && (a.queuePos[j] as number) > myPos) continue;
+            const rx = (a.x[j] as number) - x;
+            const ry = (a.y[j] as number) - y;
+            const d2 = rx * rx + ry * ry;
+            if (d2 >= AVOID_RANGE_2 || d2 < 1e-12) continue;
+            seen++;
+            const space = radI + (a.radius[j] as number);
+            const space2 = space * space;
+            if (d2 < space2) {
+              const d = Math.sqrt(d2);
+              const f = (space - d) / (space * d);
+              pushX -= rx * f;
+              pushY -= ry * f;
+              continue;
+            }
+            const vxj = a.vx[j] as number;
+            const vyj = a.vy[j] as number;
+            // Following: the nearest person just ahead walking the same way.
+            const along = rx * ux + ry * uy;
+            if (along > 0 && d2 < FOLLOW_RANGE_2) {
+              const vj2 = vxj * vxj + vyj * vyj;
+              const vAlong = vxj * ux + vyj * uy;
+              if (vj2 > 0.09 && vAlong > 0 && vAlong * vAlong > FOLLOW_COS_2 * vj2 && d2 < followD) {
+                followD = d2;
+                followJ = j;
+              }
+            }
+            // Time to collision: |r − w·τ| = rᵢ + rⱼ with w = vᵢ − vⱼ.
+            const wx = vxi - vxj;
+            const wy = vyi - vyj;
+            const b = rx * wx + ry * wy;
+            if (b <= 0) continue;
+            const aa = wx * wx + wy * wy;
+            const disc = b * b - aa * (d2 - space2);
+            if (disc <= 0 || aa < 1e-9) continue;
+            const tau = (b - Math.sqrt(disc)) / aa;
+            if (tau <= 0 || tau >= TTC_HORIZON) continue;
+            // Keep the TTC_COUNT most urgent (smallest τ; ties: the earlier in scan order, which is id order per cell).
+            let k = topN < TTC_COUNT ? topN++ : TTC_COUNT;
+            if (k === TTC_COUNT) {
+              if (tau >= (topT[TTC_COUNT - 1] as number)) continue;
+              k = TTC_COUNT - 1;
+            }
+            while (k > 0 && (topT[k - 1] as number) > tau) {
+              topT[k] = topT[k - 1] as number;
+              topJ[k] = topJ[k - 1] as number;
+              k--;
+            }
+            topT[k] = tau;
+            topJ[k] = j;
           }
-          const along = (rx * ux + ry * uy) / d;
-          if (along <= 0) continue;
-          // Only someone we are closing in on is in the way (not someone walking ahead as fast).
-          const closing = speed * along - ((a.vx[j] as number) * rx + (a.vy[j] as number) * ry) / d;
-          if (closing <= 0) continue;
-          const near = d <= PERSONAL_SPACE ? 1 : (AVOID_RADIUS - d) / (AVOID_RADIUS - PERSONAL_SPACE);
-          const w = near * (closing < slow ? closing / slow : 1);
-          const lateral = (rx * px + ry * py) / d;
-          // Pass on the side away from them; someone dead ahead is passed keeping to the right.
-          side += (lateral > 0.05 ? -1 : 1) * w * along;
-          brake += w * along * along;
         }
       }
     }
     if (seen === 0) return;
-    if (side > 1) side = 1;
-    else if (side < -1) side = -1;
-    if (brake > 1) brake = 1;
-    // Someone in a hurry brakes less and steps aside more: they overtake (behaviour.ts item 1).
-    const hurried = a.pace[i] === Pace.Hurried;
-    const brakeW = hurried ? HURRIED_BRAKE : AVOID_BRAKE;
-    const sideW = hurried ? HURRIED_SIDE : AVOID_SIDE;
-    let sx = ux * (1 - brakeW * brake) + px * sideW * side + pushX * AVOID_PUSH;
-    let sy = uy * (1 - brakeW * brake) + py * sideW * side + pushY * AVOID_PUSH;
+    let fx = 0;
+    let fy = 0;
+    let urgent = false;
+    for (let k = 0; k < topN; k++) {
+      const j = topJ[k] as number;
+      const tau = topT[k] as number;
+      const rx = (a.x[j] as number) - x;
+      const ry = (a.y[j] as number) - y;
+      const vxj = a.vx[j] as number;
+      const vyj = a.vy[j] as number;
+      // Where j will be relative to i at the moment of contact; i is pushed away from it.
+      let sx = rx - (vxi - vxj) * tau;
+      let sy = ry - (vyi - vyj) * tau;
+      const sl = Math.sqrt(sx * sx + sy * sy);
+      if (sl < 1e-9) {
+        sx = rx;
+        sy = ry;
+      }
+      const sn = sl < 1e-9 ? Math.sqrt(rx * rx + ry * ry) : sl;
+      let mag = (TTC_K * exp(-tau / TTC_TAU0)) / (tau * tau);
+      if (mag > speed) mag = speed;
+      const nx = -sx / sn;
+      const ny = -sy / sn;
+      // The part of the push straight back (someone right in our way) mostly turns into a step
+      // aside, away from their side (dead ahead: to the right): people swerve more than they brake,
+      // and nobody stalls behind a standing person.
+      const back = -(nx * ux + ny * uy);
+      if (back > 0) {
+        fx += (nx + ux * back * (1 - TTC_BACK_KEEP)) * mag;
+        fy += (ny + uy * back * (1 - TTC_BACK_KEEP)) * mag;
+        const lat = (rx * px + ry * py) / Math.sqrt(rx * rx + ry * ry);
+        const side = lat > 0.05 ? -1 : 1;
+        fx += px * side * mag * back * TTC_SIDE;
+        fy += py * side * mag * back * TTC_SIDE;
+      } else {
+        fx += nx * mag;
+        fy += ny * mag;
+      }
+      if (tau < FOLLOW_WHEN) urgent = true;
+      // Head-on (j walks towards i, nearly along i's line): keep to the right.
+      const vj = Math.sqrt(vxj * vxj + vyj * vyj);
+      if (vj > 0.2 && -(vxj * ux + vyj * uy) > HEAD_ON_COS * vj) {
+        const lateral = (rx * px + ry * py) / Math.sqrt(rx * rx + ry * ry);
+        if (lateral < HEAD_ON_SIDE && lateral > -HEAD_ON_SIDE) {
+          fx += px * KEEP_RIGHT * speed;
+          fy += py * KEEP_RIGHT * speed;
+        }
+      }
+    }
+    // Following: blocked ahead, step in behind the nearest person walking the same way.
+    if (urgent && followJ >= 0) {
+      const lateral = ((a.x[followJ] as number) - x) * px + ((a.y[followJ] as number) - y) * py;
+      fx += px * lateral * FOLLOW_PULL;
+      fy += py * lateral * FOLLOW_PULL;
+    }
+    // Someone in a hurry brakes less: they overtake (behaviour.ts item 1).
+    const fa = fx * ux + fy * uy;
+    if (fa < 0 && a.pace[i] === Pace.Hurried) {
+      const less = fa * (1 - HURRIED_BRAKE);
+      fx -= ux * less;
+      fy -= uy * less;
+    }
+    const inv = 1 / (speed > 0.3 ? speed : 0.3);
+    let sx = ux + fx * inv + pushX * AVOID_PUSH;
+    let sy = uy + fy * inv + pushY * AVOID_PUSH;
     // Never backwards along the walking direction.
     const fwd = sx * ux + sy * uy;
     if (fwd < 0) {
@@ -2781,7 +2937,10 @@ class PedestrianRun implements Run {
               const ry = (a.y[j] as number) - (a.y[i] as number);
               const d2 = rx * rx + ry * ry;
               // Two bodies touch at the sum of their radii (D-083 R1: children are smaller, wheelchairs wider).
-              const space = radI + (a.radius[j] as number);
+              let space = radI + (a.radius[j] as number);
+              // In a queue line the slots set the spacing (slotSpacing): a wider body (a wheelchair)
+              // does not push the line apart, and a child does not stand closer.
+              if (space > PERSONAL_SPACE && ((rank[i] as number) >= RANK_TO_SLOT || (rank[j] as number) >= RANK_TO_SLOT)) space = PERSONAL_SPACE;
               if (d2 >= space * space) continue;
               if (++seen > MAX_NEIGHBOURS) {
                 // Too crowded to look at everyone this time: look again next tick.

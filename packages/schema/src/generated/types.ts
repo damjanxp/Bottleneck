@@ -160,6 +160,10 @@ export interface WalkableArea {
   id: Id;
   name?: Name;
   polygon: Polygon;
+  /**
+   * Free walking speed on this area relative to level ground, for steps (about 0.6) and ramps (about 0.9). Default 1. Where areas overlap, the later one in the list wins.
+   */
+  speedFactor?: number;
 }
 export interface Polygon {
   outer: Ring;

@@ -4,7 +4,35 @@
  */
 import { describe, expect, it } from "vitest";
 import { AgentState, PersonKind, SnapshotField, createRun, diamondAngle, headingFromDiamond, snapshotLength } from "../src/index.ts";
+import type { Scenario, Venue } from "@bottleneck/schema";
 import { scenarioMinimal, venueMinimal } from "./runFixtures.ts";
+
+/** A 100 × 4 m corridor: people walk east to the far end and, departing, back west (counter-flow). */
+const CW = 4;
+const corridor: Venue = {
+  schemaVersion: 1,
+  id: "corridor",
+  name: "Corridor",
+  walkableAreas: [{ id: "c", polygon: { outer: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: CW }, { x: 0, y: CW }] } }],
+  obstacles: [],
+  sources: [{ id: "w", name: "West", position: { x: 2, y: CW / 2 }, share: 1 }],
+  screeningStages: [],
+  gateGroups: [],
+  destinations: [{ id: "e", name: "East", area: { outer: [{ x: 95, y: 0 }, { x: 100, y: 0 }, { x: 100, y: CW }, { x: 95, y: CW }] } }],
+};
+const counterFlow: Scenario = {
+  schemaVersion: 1,
+  venueId: "corridor",
+  name: "Counter-flow",
+  eventType: "concert",
+  timeline: { referenceClock: "20:00", gatesOpen: -3600, eventStart: 0, eventEnd: 0, horizon: 3600 },
+  attendance: 1500,
+  carShare: 0,
+  seed: 3,
+  arrivals: { preset: "custom", points: [{ t: -1200, weight: 1 }, { t: 0, weight: 1 }] },
+  departures: { preset: "custom", points: [{ t: -900, weight: 1 }, { t: 300, weight: 1 }] },
+  parameters: { groupSizes: [1] },
+};
 
 describe("person types and families (D-083 R1)", () => {
   it("draws types at about the default shares, children only in families led by an adult", () => {
@@ -83,4 +111,56 @@ describe("person types and families (D-083 R1)", () => {
       expect(h.y).toBeCloseTo(y, 9);
     }
   });
+});
+
+describe("moving through a crowd (D-083 R2)", () => {
+  it("counter-flow in a corridor forms lanes and drains instead of locking up", () => {
+    const run = createRun(corridor, counterFlow);
+    const a = run.debug.agents;
+    const bands = CW / 0.5;
+    let phiSum = 0;
+    let rhoSum = 0;
+    let samples = 0;
+    let tick = 0;
+    while (!run.done) {
+      run.step();
+      if (++tick % 20 !== 0) continue;
+      const east = new Array<number>(bands).fill(0);
+      const west = new Array<number>(bands).fill(0);
+      let people = 0;
+      let ne = 0;
+      let nw = 0;
+      for (let i = 0; i < run.agentCount; i++) {
+        if (a.state[i] !== AgentState.Walking || a.x[i]! < 30 || a.x[i]! > 70) continue;
+        people++;
+        const b = Math.min(bands - 1, Math.floor(a.y[i]! / 0.5));
+        if (a.vx[i]! > 0.2) {
+          east[b]!++;
+          ne++;
+        } else if (a.vx[i]! < -0.2) {
+          west[b]!++;
+          nw++;
+        }
+      }
+      if (ne < 10 || nw < 10) continue;
+      // Band order parameter (Yamori): 1 when every 0.5 m band holds one direction only, near 0 when mixed.
+      let phi = 0;
+      let used = 0;
+      for (let b = 0; b < bands; b++) {
+        const t = east[b]! + west[b]!;
+        if (t === 0) continue;
+        phi += ((east[b]! - west[b]!) / t) ** 2;
+        used++;
+      }
+      phiSum += phi / used;
+      rhoSum += people / (40 * CW);
+      samples++;
+    }
+    // Measured when written: order 0.67 at 0.75 people/m², drained by 100 min. The steering of D-080
+    // gave 0.49 and locked up at 2 people/m² (never drained).
+    expect(run.drained).toBe(true);
+    expect(samples).toBeGreaterThan(50);
+    expect(phiSum / samples).toBeGreaterThan(0.5);
+    expect(rhoSum / samples).toBeLessThan(1.5);
+  }, 240_000);
 });
