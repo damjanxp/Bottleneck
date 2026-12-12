@@ -20,11 +20,11 @@ The specification it builds on lives next to it: [spec/Bottleneck-specification-
 
 ## 1. Status
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-12_
 
 | | |
 |---|---|
-| **Current phase** | **Redesign 2 "Flow control" merged** (owner-approved, 2026-12-11, D-082): a landing page that explains the project, a dark futuristic theme with the pressure ramp, a slim header and much less text on every page. Before it: **3D polish and realistic behaviour merged** (owner-approved, 2026-12-01, D-080, D-081): people and cars no longer overlap in the engine; detailed people, cars and scenery; people hurry or take their time, wander, use phones, keep with their group, wait for friends, and choose lanes from what they can see. Next agreed phase: more realism (cutting in, demographics, people inside, exits, crowd pressure, perception, staff), then emergencies. **The 3D view is merged** (2026-11-29, D-079): Simulate opens in three.js 3D with a 2D switch, low-poly people and cars, extruded buildings, lanes, roads and car parks, light that follows the event clock, camera presets, and a 3D preview in the editor. Before it: Phase 6 (D-076 to D-078), the redesign, the OpenStreetMap import and the car park editor. Left: the owner's [human] checks (now including the 3D frame rate), the VPS (4f), and the optional Phases 7 and 8. |
+| **Current phase** | **Realism round specified** (2026-12-12, D-083, on `phase-realism`): lifelike crowds, groups, queues and cars, one look with the landing page, a night 3D scene and a better OpenStreetMap import; implementation from 06:00 the same day, merged if every check passes. See [the specification](#realism-round-d-083-specification). Before it: **Redesign 2 "Flow control" merged** (owner-approved, 2026-12-11, D-082): a landing page that explains the project, a dark futuristic theme with the pressure ramp, a slim header and much less text on every page. Before it: **3D polish and realistic behaviour merged** (owner-approved, 2026-12-01, D-080, D-081): people and cars no longer overlap in the engine; detailed people, cars and scenery; people hurry or take their time, wander, use phones, keep with their group, wait for friends, and choose lanes from what they can see. Next agreed phase: more realism (cutting in, demographics, people inside, exits, crowd pressure, perception, staff), then emergencies. **The 3D view is merged** (2026-11-29, D-079): Simulate opens in three.js 3D with a 2D switch, low-poly people and cars, extruded buildings, lanes, roads and car parks, light that follows the event clock, camera presets, and a 3D preview in the editor. Before it: Phase 6 (D-076 to D-078), the redesign, the OpenStreetMap import and the car park editor. Left: the owner's [human] checks (now including the 3D frame rate), the VPS (4f), and the optional Phases 7 and 8. |
 | **Done** | Phases 0–3, Phase 4 (4a–4e), Phase 5 (5a–5c), the redesign, the OSM import and Phase 6 are merged into `main`; Vercel deploys `main` (static, without the server). |
 | **Git state** | `main`: everything above, including redesign 2 (D-082). `phase-4`, `phase-4-frontend-wip`, `phase-5`, `phase-5-extras`, `phase-6`, `redesign-1`, `3d-trial` and `phase-ui-2` are merged and can be deleted. |
 | **Live demo** | Vercel (the owner imported the repository on 2026-11-11); every push to `main` deploys. The server part runs only with Docker Compose (`npm run stack:up`) until there is a VPS. |
@@ -755,6 +755,19 @@ apps/web/src/validation/buildValidator.ts` from `/schema/common` and `/schema/sc
 - **Alternatives:** Keeping a light variant (double the colour work for the map, 3D and charts, for a look the owner did not ask for); a generic sci-fi theme without the pressure ramp (less recognisable, and colours would not carry meaning).
 - **Consequences:** Users who prefer light mode get dark. The smoke test finds the self-check through the chip's accessible name. The specs that read the comparison now check the verdict panel first and open "All numbers and differences" for the sentences. `exampleRuns.test.ts` gets 10 minutes for its setup (about 170 s on an idle machine since D-081, which timed out under a full parallel run). Owner-approved and merged into `main` on 2026-12-11.
 
+### D-083 Realism round: lifelike crowds, groups, queues and cars; one look across the app; a night 3D scene; a better OpenStreetMap import (specified 2026-12-12, in progress on `phase-realism`)
+- **Context:** On 2026-12-11 the owner asked, before an unattended overnight session, for: (1) a simulation that behaves like real life in four areas (crowd movement, groups, queue behaviour, cars), with the engine allowed to change; (2) every app page made coherent with the landing page ("same look, still a tool"); (3) a nicer, more detailed 3D scene with a night look; (4) last, a better OpenStreetMap import of roads, obstacles and pedestrian areas (buildings already import well); (5) anything else worth improving. Work goes on `phase-realism`, is implemented from 06:00 on 2026-12-12 and is **merged and pushed if every check passes** (the owner's choice for this run). The research was done with web searches the same night; the sources are listed in the plan.
+- **Decision:** The full specification is [Realism round (D-083)](#realism-round-d-083-specification) in section 6: the behaviour models with parameters and sources, the engine changes and their determinism rules, the frontend and 3D changes page by page, the import fixes, performance budgets, the test plan and an ordered implementation plan R1–R10 that ends with the import. In short:
+  - **Movement:** anticipatory collision avoidance by time to collision (Karamouzas, Skinner & Guy 2014) instead of the 1 m look-ahead, a "follow someone going my way" preference so counter-flows form lanes, and speed from the density *ahead* of a person rather than around them (Weidmann stays the fundamental diagram).
+  - **People differ:** children, older people, people with reduced mobility and wheelchair users, with their own speeds and body sizes; families keep children at hand.
+  - **Groups:** walking formations that depend on density (abreast, V, file; Moussaïd et al. 2010); groups split at gates and wait for each other behind them.
+  - **Queues:** an unstructured crowd in front of a gate is not served in a fair order; queue start-up waves; tighter spacing in long lines; repeated, perceived jockeying; a little cutting in; switching to another gate when patience runs out; leaving only at open-door events.
+  - **Cars:** the Intelligent Driver Model with per-driver styles, gap acceptance at merges, lane changes on multi-lane roads, cars yielding to people about to cross, and searching aisles for a free stall.
+  - **Look:** shared readout components extracted from the landing page; a night "Flow" 3D look by default with daylight as an option; Fruin's levels of service behind the pressure ramp.
+  - **Import:** pedestrian areas, holes, sidewalks, widths, all linear and point barriers, trees, crossings as real crossings, building passages, canopies, and an import report.
+- **Alternatives:** A full social-force model (Helbing & Molnár) for every person (more parameters, oscillations at high density, slower; the time-to-collision law gives anticipation at less cost); a velocity-obstacle (ORCA) solver (collision-free by construction but stiff and unlike measured human paths; the engine's correction passes already prevent overlaps); live Overpass queries for the import (the CSP allows only 'self', D-073).
+- **Consequences:** The engine's numbers change on purpose (waits, queue lengths, car park times): `EXPECTED_SELF_CHECK_HASH`, the inline snapshots, the API hash fixture and the landing page's precomputed traces are regenerated with reasons. Every new value is an assumption from the literature, not a calibration at a real venue (D-081's warning still applies). Items not finished in the session stay listed in the plan as open.
+
 ---
 
 ## 3. Review notes triage
@@ -1097,6 +1110,396 @@ All Fixed rules from spec sections 4.1, 4.5, 5, 7, 8 and 11 in one place (review
 - **Known limitations:** the gate search assumes people arrive when they planned to, whatever the opening time; the welcome tour compares the venue's first two built-in scenarios, which only makes a clear point on the concert.
 
 ---
+
+### Realism round (D-083): specification
+
+_Written 2026-12-12 (overnight, part 1), from the owner's requests of 2026-12-11. Implementation starts 06:00 the same day on `phase-realism`. The owner is not available during the night; every assumption made for them is marked **Assumed**._
+
+#### R0. Goals and what stays fixed
+
+**Goal.** Bottleneck answers one question: *where will this venue's entry and exit jam, before the event happens?* This round makes the answer more believable, not more decorative:
+- people and cars move, group and queue the way field studies say they do;
+- the app reads as one product with the landing page;
+- the 3D scene looks finished at night, when most events happen;
+- an OpenStreetMap export becomes a usable venue with fewer manual fixes.
+
+**Unchanged** (Fixed rules, section 5):
+- The engine stays pure and deterministic. Use `detmath` (`exp`, `ln`, `powPositive`) and counter-based draws `uniform(seed, stream, entity, index)`. Iterate in id order.
+- Translation invariance holds.
+- Little's law and the LaneBank queueing tests stay exact.
+- Personal space (D-080) and the no-overlap rule for cars hold.
+- No network from the page.
+
+**Out of scope** (agreed for later):
+- emergencies, fire and hazard perception;
+- people moving inside the venue;
+- crowd pressure, falls and stewards;
+- weather beyond visuals.
+
+**Assumed:**
+- Defaults come from the cited literature. They are not calibrated at a real venue.
+- New settings live in `RUN_DEFAULTS` (engine settings, overridable through `RunOptions.defaults`). Only the demographic mix and the drop-off share become scenario parameters (schema), because a venue owner knows them.
+- Every resolved value is recorded in `ResolvedParameters`. This closes D-081's gap.
+
+#### R1. People differ: person types and families (engine)
+
+**Person types.** New `PersonType`, drawn once per person (new stream **`PersonType = 25`**):
+
+| Type | Default share | Free speed (× personal draw) | Body radius | Notes |
+|---|---|---|---|---|
+| adult | rest | 1.0 | 0.25 m | today's behaviour |
+| child (5–12) | 0.06 | 0.85 | 0.18 m | always in a group with an adult; never leads |
+| older (65+) | 0.08 | 0.80 | 0.25 m | detours less, never hurried |
+| reduced mobility (cane, crutches, pram) | 0.03 | 0.65 | 0.30 m | prefers ramps over steps when a choice exists |
+| wheelchair | 0.005 | 0.80 | 0.40 m | cannot use steps; served at the widest lane of an element if one is marked accessible, otherwise any lane |
+
+- **Sources:**
+  - Older and impaired walkers are markedly slower: about 1.04 m/s against 1.55 m/s for young adults at crosswalks (TRID 1439021), and the decline accelerates with age (PMC5485874).
+  - Free speed is a distribution, not a constant (Daamen & Hoogendoorn).
+  - Bosina & Weidmann (2017) give the factor effects.
+- **Assumed:** the shares (a typical evening concert crowd; editable).
+- **Speed:** each type multiplies the existing `freeWalkingSpeed` draw. Pace (D-081) still multiplies on top, except that older, reduced-mobility and wheelchair people are never "hurried".
+- **Body radius** becomes per person (`radius` array). The neighbour grid is unchanged. Pair distance in the correction passes becomes `rᵢ + rⱼ` instead of the fixed 0.5 m. A wheelchair also needs walkable cells of at least 0.9 m clear width: its flow field uses an eroded grid. That grid is built once, only if any wheelchair user exists.
+- **Families:** groups of 3–5 contain 1–2 children with probability 0.35 (**assumed**). A child keeps within 1.2 m of its adult and walks beside them (formation slot "hand"). A child is never alone in a line.
+- **Scenario parameter** `demographics`, all optional: `{ child, older, reducedMobility, wheelchair, familyShare }`. This needs a schema change and `npm run schema:gen`. Missing values mean the defaults above.
+- **Snapshot:** a new `SnapshotField.Kind = 7` (the person type) and `SnapshotField.Heading = 8` (facing, radians ×1000). `SNAPSHOT_FIELDS = 9`. The 3D view reads both. Older snapshots (7 fields) show adults facing their velocity.
+
+#### R2. Moving through a crowd (engine)
+
+**Anticipatory avoidance**, replacing the 1 m look-ahead steering of D-080:
+- For each walking person and each neighbour within **4 m** (spatial hash, 1 m cells), compute the time to collision τ for discs of radius `rᵢ + rⱼ`, from the relative position and velocity.
+- If 0 < τ < τ₀ (**τ₀ = 3 s**), add an avoidance push along the predicted separation direction at the moment of closest approach. Its magnitude is `k · exp(−τ/τ₀) / τ²` (`k = 1.5`, capped at the person's free speed per second).
+  - Source: Karamouzas, Skinner & Guy, *Universal power law governing pedestrian interactions*, PRL 113, 238701 (2014), fitted on about 1,500 trajectories: interaction energy ∝ 1/τ², vanishing beyond about 3 s.
+- Only the 6 neighbours with the smallest τ count (cost cap). They are taken in id order on ties.
+- People standing still (in a line, in service, stopped) are static obstacles with zero velocity.
+- Keep-right stays, as a small bias (0.1) added when the angle between two people is under 15°.
+
+**Following:** a person whose way ahead is blocked prefers to step in behind someone within 2 m who walks the same way (velocity angle under 30°). This is a small pull towards that person's lateral position.
+- Source: the anticipation velocity model, Xu, Chraibi & Seyfried 2021 (arXiv 2107.00624), which reproduces bidirectional flow and lane formation with anticipation plus following.
+- With counter-flow (departures meeting late arrivals, or the walk back to the car park), lanes then form by themselves. Experiments show such lanes form but are unstable (Zhang et al., arXiv 1107.5246), so no lane is imposed.
+
+**Speed from density ahead:**
+- Weidmann's fundamental diagram stays (γ = 1.913, ρmax = 5.4).
+- The density a person reacts to becomes the density in a 2 m half-disc ahead of them (cells of the existing 2 m grid, weighted by the cosine to the walking direction), instead of the isotropic local density.
+- So someone at the back edge of a crowd who is walking away is not slowed by the people behind them.
+
+**Steps and ramps:** an optional `speedFactor` on walkable areas (schema; for example steps 0.6, ramps 0.9) multiplies free speed on those cells. The flow field cost uses it too (time, not distance). It is filled by the OSM import (R10).
+
+**Measured targets** (new tests):
+- A unidirectional corridor reproduces Weidmann within ±15% for densities 0.5–4 p/m².
+- A 3 m bidirectional corridor at 1 p/m² shows lanes: the band order parameter is above 0.5 after 60 s.
+- Two people meeting head-on start avoiding about 1.5–3 s before they would meet, not at 1 m.
+- Personal space as in D-080: overlaps per tick do not rise.
+
+#### R3. Groups (engine)
+
+**Formation slots:**
+- Followers steer to a slot relative to the leader's position and heading, instead of only keeping distance (D-081).
+- The slot set depends on the density ahead ρ and the free width (distance to walls from the walkable grid):
+
+| Group | ρ < 0.4 p/m² and width ≥ 2.5 m | 0.4 ≤ ρ < 1.0 | ρ ≥ 1.0 or width < 2 m |
+|---|---|---|---|
+| 2 | abreast, 0.75 m apart | abreast, 0.6 m | file, 0.9 m behind |
+| 3 | abreast line | **V**: middle 0.3 m back, sides 0.65 m out | file |
+| 4 | abreast | **U**: two middle 0.35 m back | two pairs (2 × 2) |
+| 5 | 3 + 2 | V + 2 behind | file |
+
+- Source: Moussaïd et al., *The walking behaviour of pedestrian social groups and its impact on crowd dynamics*, PLoS ONE 5(4) e10047 (2010), with about 1,500 groups in Toulouse.
+  - At low density, members walk abreast.
+  - As density rises, the line bends forward into a V (3) or U (4). That helps conversation but lowers flow.
+  - Group speed falls linearly with group size.
+  - Costa (2010) also found the V the most common triad shape.
+- A child takes the "hand" slot beside its adult, whatever the density.
+
+**Group speed:** a group walks at its slowest member's speed (as now), multiplied by `1 − 0.04·(size − 1)` (**assumed** slope after Moussaïd's linear decline).
+
+**Splitting at gates and re-joining:**
+- If the group cannot all commit to one lane (it is full or closed), members commit to neighbouring lanes.
+- Behind the gates, whoever is through first waits within 8 m of the lane exit, out of the flow (WaitingForSomeone, a new reason "regroup"), for at most 3 min.
+- Then they go on together. Waiting people are walkable-cell obstacles but not queued.
+
+**Meet-ups** (D-081) stay; their waiting spot may now also be just inside the gates.
+
+#### R4. Queue behaviour (engine)
+
+1. **The crowd in front of a gate is not fair.**
+   - Today a spilled-back crowd sorts itself into service order (D-080), which is too tidy.
+   - New: where an element has no rope lines (no `queueArea` line), people in the spill-back crowd enter the line in order of *distance to the line's mouth*, with a fairness weight `w = 0.5` on their commit order (score = distance + w·0.6 m·rank).
+   - `LaneBank.markReadyInLine` already serves by who stands in the line, so only the order of reaching the line changes.
+   - Little's law and FIFO *within the line* stay exact. Wait variance rises, as observed at unstructured entrances.
+   - Elements with rope lines keep strict order.
+   - **Assumed:** w.
+2. **Start-up waves:**
+   - When the front of a line moves, each person starts moving 0.4–0.8 s after the person in front (stream **`ReactionTime = 26`**). So a gap travels back through the line, as in real queues.
+   - The service rate is unchanged: the person at the head is already at the stop line.
+3. **Spacing:** the slot spacing falls from 0.6 m to 0.45 m for slots more than 10 places from the head when the line holds more than 20 people. People edge up, which is the "bunching" the owner described. The queue area holds more people before it spills back.
+4. **Jockeying, perceived and repeated:**
+   - Today a person jockeys at most once per stage, to the back of a lane with 3 fewer people.
+   - New: they jockey up to **2 times**, with at least **60 s** between switches.
+   - Only to a lane whose back is within **10 m** and seen (the D-081 line-of-sight test), and only when the perceived wait there (people × mean service, with D-081's ±30% error) is at least **30 s** shorter, walking time included.
+   - Hurried people use 20 s.
+   - AnyLogic's Pedestrian Library offers "shortest queue" and "closest queue" policies (anylogic.help, PedService). Bottleneck keeps its logit choice and adds the realistic switch.
+5. **Cutting in, rare:**
+   - A person in a spill-back crowd beside a line (within 1.2 m of its side, past its middle) may merge into the line there instead of at the back. The probability is 0.02 per person per stage (hurried 0.06; stream **`CutIn = 27`**).
+   - A merge happens only if the gap there is ≥ 0.5 m.
+   - Field evidence:
+     - People object to an intruder directly in front of them far more than to one further ahead.
+     - Objections rise with the number of intruders.
+     - Intruders are rarely removed (Milgram et al. 1986, *Response to intrusion into waiting lines*, JPSP 51(4)).
+   - So cutting is allowed but rare, and an intruder is never ejected.
+   - Metric: `cutIns` per element.
+6. **Patience and switching gates:**
+   - Each group draws a patience, lognormal with a median of 15 min and σ = 0.5 (stream **`Patience = 28`**; **assumed**).
+   - When the perceived wait at its committed lane exceeds its patience, and another gate group of the same stage is perceived at least 5 min shorter (walk included), it re-chooses at stage level and walks there. Its wait clock keeps running, as for lane failures.
+   - **Leaving** (reneging) only at open-door events (no fixed start): a person whose patience is exceeded 2× leaves, at most once.
+   - Experiments find reneging rare (Pazgal & Radas 2008), so the share stays small.
+   - Counted as a new pedestrian outcome `GaveUp` (reusing `TurnedAway` for people), and listed in the metrics.
+
+#### R5. Cars (engine, `vehicles.ts`)
+
+1. **Intelligent Driver Model:**
+   - It replaces "free speed but never closer than carLength + carGap", with its instant speed changes.
+   - Per car: `a = 1.0 m/s²`, `b = 1.5 m/s²` (comfortable), `T = 1.5 s`, `s₀ = 2 m`, `δ = 4`, `v₀` = the edge speed (aisles `aisleSpeed`).
+   - Acceleration `a·[1 − (v/v₀)^δ − (s*/s)²]` with `s* = s₀ + v·T + v·Δv/(2√(ab))`, using `detmath.powPositive` and `Math.sqrt`. `Math.sqrt` is IEEE-exact and allowed; check the lint rule, else use a detmath sqrt.
+   - Stop lines (barriers, crossings with people, targets) act as a standing leader at the line.
+   - Per-driver style (stream **`DriverStyle = 29`**): `T` uniform 1.0–2.0 s, `a` 0.8–1.4. Speed is a new per-car state (checkpointed).
+   - Standard values: `T = 1.5 s`, `s₀ = 2 m` with `a = 1.4`, `b = 2.0` in the IDM literature; urban values chosen lower (**assumed**).
+   - The D-080 body-overlap check stays as a hard guarantee.
+   - Brake lights in the 3D view come from deceleration > 0.5 m/s².
+2. **Gap acceptance at merges and junctions:**
+   - A car entering an edge across or into traffic needs a time gap ≥ **3.5 s** to the next car on that edge (≥ 2.5 s for a free right turn; stream DriverStyle ±0.5 s).
+   - The existing space reservation stays.
+   - This produces realistic waiting at car park exits onto a road.
+3. **Lane changes on multi-lane edges (MOBIL):**
+   - Politeness `p = 0.5`, threshold `Δa_th = 0.1 m/s²`, safe braking `b_safe = 4 m/s²` (the usual MOBIL defaults).
+   - Evaluated at most every 2 s per car, in id order.
+   - Barrier approaches keep their commit rule (B3).
+4. **Yielding to people:**
+   - At a crossing, a car stops not only for someone on it but also for someone within **2 m of the kerb walking towards it**.
+   - People crossing a road outside a crossing don't exist: public roads are not walkable (D-073).
+   - Field studies: drivers yield less at higher speeds and pedestrians use the car's deceleration as a cue (arXiv 2312.15113; arXiv 2101.10903).
+5. **Searching for a stall:**
+   - The stall is still reserved at the entry barrier (B5 invariant: never inside without one). It is reserved as *a capacity*, not a stall.
+   - The driver drives the aisles in order from the entry and takes the **first free stall it passes that is within its preference**. The preference is the nearest 50% of free stalls to the walking exit when occupancy < 85%, any stall above that.
+   - If it reaches the end of the aisles, it loops once more and then takes any free stall (stream **`ParkingSearch = 30`** for the preference cut-off).
+   - Above about 85% occupancy, search time rises steeply (Shoup; PARKAGENT, Martens, Benenson & Levy). The model reproduces that shape without a fitted curve.
+   - New metric: mean and p95 search time per lot.
+6. **Drop-offs and taxis:**
+   - Scenario `dropOffShare` (default 0), plus optional venue `dropOffs` (a kerb segment on a road).
+   - A drop-off car drives to the kerb, stops 20–40 s (occupants get out, stream **`DropOff = 31`**) while blocking its lane, and leaves by the nearest road end.
+   - Its occupants walk from the kerb.
+   - At the event's end, pick-ups wait at the kerb up to 5 min.
+   - **Assumed:** durations.
+   - The stop-and-go behind a stopped car comes from the IDM by itself.
+
+#### R6. Measuring like the established tools (engine metrics, small)
+
+- **Fruin levels of service:** the run reports, per area cell group, the time spent at each walkway LOS. The HCM/Fruin walkway thresholds per person are A > 5.6 m², B 3.7–5.6, C 2.2–3.7, D 1.4–2.2, E 0.75–1.4, F ≤ 0.75 (FHWA-RD-98-107). For queuing areas it uses the queuing LOS (A > 1.2 m², B 0.9–1.2, C 0.6–0.9, D 0.3–0.6, E 0.2–0.3, F ≤ 0.2; **to verify** against TCRP Report 165, ch. 10).
+- Viswalk and MassMotion both show LOS maps and "time above a threshold" (PTV Viswalk help; Oasys MassMotion analysis docs). Bottleneck adds **"minutes at LOS E or worse"** per area as a crowd-comfort indicator.
+- The pressure ramp p0–p4 is defined from these thresholds:
+
+  | Level | LOS |
+  |---|---|
+  | p0 | A–B |
+  | p1 | C |
+  | p2 | D |
+  | p3 | E |
+  | p4 | F |
+
+  So a colour now means a standard level. The ramp stays as it is for lane waits, by wait thresholds.
+
+#### R7. Frontend: one look with the landing page
+
+The landing page is the reference (`apps/web/src/landing/`). It is not changed except to keep working.
+- **Shared components:** move the landing page's readout pieces into `ui/` and use them in both places:
+  - `PressureMeter`: a bar plus a level word;
+  - `Readout`: a clock plus a segmented control;
+  - `Kpi`: a big mono number, a unit and a caption;
+  - `StoryChip`.
+- **One type scale:**
+
+  | Role | Size and font |
+  |---|---|
+  | display | 40/48 |
+  | h1 | 24 |
+  | h2 | 18 |
+  | body | 14 |
+  | caption | 12 mono uppercase eyebrow |
+
+  Everything else is migrated to it. Spacing is on a 4 px grid, one radius per level (panel 12, control 8, chip 999), and the landing page's hairline borders and glass.
+- **Simulate:**
+  - The inspector's KPI tiles use `Kpi` and `PressureMeter`, exactly like the landing page's proof panel.
+  - The clock and phase become the landing page's `Readout`.
+  - The worst lane and capacity rows use `PressureMeter` with level words (flowing … jammed) instead of bare %.
+  - The playback bar matches the landing page's controls.
+- **Compare:** only one hero panel, the verdict. "When must the gates open?" stays first (D-076) but as a normal panel.
+- **Library and editors:** cards and panels use the same eyebrow, `Kpi` and chip components. The empty states use the queue loader with one line. The venue editor's rails use the landing page's panel recipe.
+- **Share and Jobs:** run the stack (`npm run stack:up`), check both pages in the browser against the brief, fix what is off, and run `stack.spec`. If Docker is not available, record it as open.
+- **Transitions:** a 150 ms fade between sections, none under reduced motion.
+- **Legibility:** every number uses tabular mono. Every page passes a contrast check (AA).
+- Tests: the existing e2e specs with updated selectors where needed; a visual pass with screenshots of every page in the plan summary.
+
+#### R8. 3D scene: night "Flow" look and more detail
+
+- **Look modes:**
+  - **Flow (night, default)** follows the landing page's scene:
+    - dark ground with a faint 5 m grid, walkable floors slightly lighter;
+    - buildings as dark glass with cyan edge lines and lit windows;
+    - roads in dark asphalt with glowing lane markings;
+    - lanes lit by their pressure level;
+    - a ground glow under crowds by density (the Fruin colours of R6, emissive decals from the density grid);
+    - people and cars as now, lit by a cool key light.
+  - **Daylight** (today's look, the sun following the clock) is a toggle in the map toolbar, remembered as `bottleneck.look3d.v1`.
+  - **Assumed:** night as the default, because events run in the evening and it matches the brand.
+- **Detail:**
+  - children (smaller figures), older people (slight stoop, slower gait), wheelchairs (a simple chair mesh, instanced), prams;
+  - families holding hands (the hand slot); groups facing each other when talking (the Heading field);
+  - cars with indicators while searching or changing lanes;
+  - taxis (a yellow roof sign) at drop-offs;
+  - rope-line posts along queue areas;
+  - mapped trees and benches from the import (R10) instead of random scenery where mapped;
+  - better lamp pools (no cut edges).
+- **Budget:** the medium quality preset at ≤ 18 ms per frame on integrated graphics (now 18–20 ms). The new meshes are instanced; at most 6 new draw calls.
+- Tests: `render3d` unit tests for the new geometry and the look toggle; `e2e/map3d.spec.ts` checks that the toggle is remembered and that there are no console errors.
+
+#### R9. Other improvements (owner's free list)
+
+- **ResolvedParameters records** behaviour, demographics and driver settings. This closes D-081's gap; the run schema changes.
+- **The walking crowd in front of the gates** is counted as "waiting outside the lanes" in the metrics (D-081's gap): people within 40 m of the lanes, slower than 0.3 m/s, not committed.
+- **exampleRuns speed:** the test setup took about 170 s (D-082). Run its examples in parallel workers (`vitest` pool threads) or share one run per scenario across assertions. Target under 90 s idle.
+
+#### R10. OpenStreetMap import fixes (last)
+
+Problems found in `editor/osm.ts` against the OSM tagging conventions (OSM wiki: Key:area:highway, Barriers, Tag:barrier=bollard), and the fix for each:
+
+1. **Pedestrian areas drawn as lines.** `highway=footway|path|cycleway` with `area=yes` is classified as a path and painted as a 2.5 m stroke along its outline, so plazas become rings. Also `area:highway=footway|pedestrian|steps` other than `pedestrian` are ignored.
+   - Fix: any closed `highway=*` way with `area=yes`, and any `area:highway=footway|pedestrian|steps|cycleway`, is a walk area polygon.
+2. **Holes ignored.** Multipolygon `inner` rings are dropped, so courtyards, atriums and plazas with planters are filled.
+   - Fix: walk areas and obstacles keep their holes (the schema already allows `holes`); building multipolygons with inner courtyards leave the courtyard walkable when it is tagged walkable or the site covers it.
+3. **Widths:**
+   - Footways use `width`, otherwise by kind: footway 2.0 m, path 1.5, steps 2.0, pedestrian street 5.0 (the default today is 2.5 for all).
+   - Roads use `width`, otherwise `lanes × 3.0` plus 2.0 m per side when `parking:lane`/`parking:both` is mapped.
+   - Thin ways are painted at least 2 grid cells wide, so a footway never vanishes on a coarse grid.
+4. **Sidewalks on roads:**
+   - `sidewalk=both|left|right` on a road without a separately mapped sidewalk (`sidewalk=separate`) becomes a 2 m walkable strip at the road's edge.
+   - Roads with no sidewalk tag at ≤ 50 km/h get guessed sidewalks only when no footway runs within 6 m along them.
+   - This mirrors SUMO's `--osm.sidewalks` and `--sidewalks.guess` (sumo.dlr.de, Networks/Import/OpenStreetMap; NETCONVERT).
+5. **Linear barriers:**
+   - Today only fence, wall, retaining_wall, city_wall and hedge count.
+   - Add guard_rail, handrail, jersey_barrier, cable_barrier, kerb with `kerb=raised` (above 0.15 m), and ditch.
+   - `barrier=bollard` and `barrier=block` drawn as ways become rows of posts with 1.2 m walkable gaps (blocking cars, not people, per the wiki's access rule).
+6. **Point obstacles** within walkable ground become small obstacles (and 3D props):
+   - `barrier=bollard|block` (0.3–1 m);
+   - `natural=tree` (0.6 m trunk; the 3D tree with crown from `diameter_crown` if mapped);
+   - `amenity=bench|waste_basket|bicycle_parking|fountain|kiosk|vending_machine`;
+   - `man_made=planter`;
+   - `advertising=column`.
+   - Ignore anything under 0.3 m (negligible at a 0.5–2 m grid).
+7. **Non-walkable land:** `natural=wood|scrub|wetland`, `landuse=construction|flowerbed`, `leisure=pitch` with `barrier`/`fence` around it and water are obstacles. Grass stays walkable as now.
+8. **Levels:** paths with `tunnel=yes` (except `building_passage`), `layer < 0`, `indoor=*` or `level ≠ 0` are not painted over the ground. `tunnel=building_passage` cuts a walkable passage through its building. Bridges keep their walkable strip.
+9. **Canopies:** `building=roof|carport` and `building:part` with `min_level > 0` or `min_height > 2` are not obstacles (people walk under them). They are drawn as canopies in 3D.
+10. **Gates:** `barrier=gate|lift_gate|swing_gate|turnstile|full-height_turnstile|kissing_gate` and `entrance=*` nodes on fences or the site edge are suggested gates. Turnstiles get lanes from their count when several are mapped within 6 m. Lift gates on driveways are vehicle-only.
+11. **Crossings:** `highway=crossing` nodes and crossing footways become **venue crossings** (Phase 3 schema), so cars yield there (R5.4). Today they are only walkable strips.
+12. **Destinations:** `entrance=main|yes` on a named building's outline are offered as destination doors. If the site has one `amenity=events_venue|theatre|arts_centre` or `leisure=stadium` building, it is preselected.
+13. **Steps:** `highway=steps` areas get `speedFactor 0.6` (R2), ramps (`incline` with `ramp=yes`) 0.9; wheelchairs avoid steps.
+14. **Import report:**
+    - After the import, a disclosure lists what was imported per kind (counts) and what was skipped and why (unknown tags, outside the box, below the size limit), like SUMO's netconvert warnings.
+    - A "Show on map" button per skipped group highlights them.
+- Tests: `editor/osm.test.ts` gets a small OSM fixture per item 1–13 (each asserting the venue it produces is schema-valid and runs). `e2e/editor-osm.spec.ts` checks that the owner's Belgrade Fair export still imports, with the report visible.
+
+#### R11. Performance budgets
+
+| What | Now | Budget |
+|---|---|---|
+| 10k-pedestrian tick, p95 | 8.4 ms | ≤ 12 ms |
+| 2,000-car tick (vehicle world), mean | not measured | ≤ 2 ms |
+| `exampleRuns` test setup, idle | about 170 s | ≤ 120 s, with R9 |
+| Run build time | +50–250 ms (D-081) | no more than +100 ms on top |
+| 3D medium frame | 18–20 ms | ≤ 18 ms |
+
+- **Cost control:** at most 6 neighbours per person for the τ law; formations only for groups that are walking; jockeying evaluated at most every 2 s per person; MOBIL at most every 2 s per car.
+
+#### R12. Test plan
+
+- **Engine units** (`packages/engine/test`):
+  - person types and shares;
+  - the per-person radius in corrections;
+  - the corridor fundamental diagram;
+  - bidirectional lane formation;
+  - head-on anticipation time;
+  - formation shapes by density (2, 3, 4 people);
+  - regrouping behind gates;
+  - unfair crowd order with an unchanged Little's law;
+  - the start-up wave;
+  - compressed spacing;
+  - jockeying limits;
+  - the cut-in rate;
+  - patience and gate switching;
+  - reneging only at open-door events;
+  - IDM car-following (stop distance, no overlap, accelerations within bounds);
+  - gap acceptance;
+  - MOBIL;
+  - yielding at crossings;
+  - stall search near and above 85%;
+  - drop-offs;
+  - checkpoints restore bit-identically with all new state.
+- **Determinism:**
+  - the self-check hash updated with a reason;
+  - same-seed runs identical;
+  - translation invariance;
+  - the browser/Node bit-identity test unchanged in kind.
+- **Examples:** `exampleRuns` thresholds re-measured and recorded in this section's summary (before → after waits, like D-080 and D-081).
+- **Web:**
+  - landing `trace.test.ts`, with the traces regenerated;
+  - all e2e specs against the build;
+  - the new 3D toggle;
+  - the import report.
+- **API:** regenerate the hash fixture (`npm run api:hashes:gen`).
+
+#### R13. Ordered implementation plan (06:00 session)
+
+Commit after each step. Run `npm test` for engine steps and `npm run check` before each web step. If time runs out, stop at a step boundary: merge only if everything passes; otherwise leave the branch and list what is open.
+
+| # | Step | Main files |
+|---|---|---|
+| 1 | R1 person types, families, per-person radius, the snapshot Kind and Heading fields, schema `demographics` | `agents.ts`, `run.ts`, `crowd.ts`, `rng.ts`, `/schema`, `activity.ts` |
+| 2 | R2 time-to-collision avoidance, following, density ahead; corridor and lane-formation tests | `crowd.ts`, `run.ts`, `density.ts` |
+| 3 | R3 formations, group speed, regrouping behind gates | `behaviour.ts`, `run.ts` |
+| 4 | R4 queue order, start-up waves, spacing, jockeying, cutting in, patience and gate switching, reneging | `run.ts`, `lanes.ts` |
+| 5 | R5 IDM, gap acceptance, MOBIL, yielding, stall search, drop-offs | `vehicles.ts`, `roadNetwork.ts`, `/schema` |
+| 6 | R6 + R9 metrics: LOS minutes, waiting outside the lanes, ResolvedParameters, faster exampleRuns; hashes, snapshots, API fixture, landing traces | `run.ts`, tests |
+| 7 | R7 frontend: shared components, type scale, Simulate, Compare, library, editors, Share and Jobs | `ui/*`, `landing/*` (extract only) |
+| 8 | R8 3D: Flow look and toggle, new figures and props | `render3d/*` |
+| 9 | R10 OSM import fixes 1–14, with fixtures | `editor/osm.ts`, `osmParking.ts`, `VenueEditor.tsx` |
+| 10 | Docs: this section's summary (measured before → after), D-083 marked merged or not, Status; e2e; merge and push if green | `docs/PROJECT.md` |
+
+#### Sources
+
+- Karamouzas, Skinner, Guy, *Universal power law governing pedestrian interactions*, PRL 113, 238701 (2014): [arXiv 1412.1082](https://www.arxiv.org/abs/1412.1082), [APS](https://link.aps.org/doi/10.1103/PhysRevLett.113.238701).
+- Moussaïd, Perozo, Garnier, Helbing, Theraulaz, *The walking behaviour of pedestrian social groups and its impact on crowd dynamics*, PLoS ONE (2010): [PMC2850937](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC2850937/); review of group models: [arXiv 2107.13293](https://arxiv.org/pdf/2107.13293).
+- Xu, Chraibi, Seyfried, *Anticipation in a velocity-based model for pedestrian dynamics* (2021): [arXiv 2107.00624](https://arxiv.org/abs/2107.00624); Tordeux, Chraibi, Seyfried, collision-free speed model: [arXiv 1512.05597](https://arxiv.org/pdf/1512.05597).
+- Zhang, Klingsch, Schadschneider, Seyfried, *Ordering in bidirectional pedestrian flows and its influence on the fundamental diagram*: [arXiv 1107.5246](https://arxiv.org/pdf/1107.5246); high-density experiments: [arXiv 1710.10263](https://arxiv.org/pdf/1710.10263).
+- Walking speeds by age and ability:
+  - [TRID 1439021](https://trid.trb.org/View/1439021)
+  - [PMC5485874](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5485874/)
+  - [Noyce 2006](https://files.topslab.wisc.edu/publications/2006/noyce_2006_1826.pdf)
+  - Daamen & Hoogendoorn, [free speed distributions](https://link.springer.com/chapter/10.1007/978-3-540-47064-9_2)
+  - Bosina & Weidmann 2017, [Physica A 468](https://econpapers.repec.org/RePEc:eee:phsmap:v:468:y:2017:i:c:p:1-29)
+- Queues:
+  - Milgram et al. 1986, *Response to intrusion into waiting lines* (summary: [BPS digest](https://www.bps.org.uk/research-digest/what-u2-fans-think-about-queue-jumpers))
+  - balking and reneging in experiments (Pazgal & Radas, cited in [Chronicles of jockeying](https://arxiv.org/pdf/2402.11061))
+  - AnyLogic queue policies: [PedService](https://anylogic.help/library-reference-guides/pedestrian-library/pedservice.html), [density map and services](https://anylogic.help/markup/services.html)
+- Cars:
+  - IDM and MOBIL defaults (politeness 0.5, threshold 0.1 m/s², safe braking 4 m/s²): [NSF PAR 10598313](https://par.nsf.gov/servlets/purl/10598313), [arXiv 2406.15511](https://arxiv.org/pdf/2406.15511)
+  - driver yielding: [arXiv 2312.15113](https://arxiv.org/pdf/2312.15113), [arXiv 2101.10903](https://arxiv.org/pdf/2101.10903)
+  - cruising for parking: Shoup; [PARKAGENT, Martens, Benenson, Levy](https://www.tau.ac.il/~bennya/publications/Transportmetrica_Exploring%20cruising%20using%20agent-based.pdf); [Millard-Ball et al. 2014](https://www.cmu.edu/traffic21/pdfs/millard-ball_weinberger_hampshire_2014_assessing_the_impacts_sfpark-compressed.pdf)
+- Tools:
+  - PTV Viswalk (social force, dynamic potential, Fruin LOS heat maps): [help](https://cgi.ptvgroup.com/vision-help/VISSIM_2025_ENG/Content/8_VISWALK/Fugae_SimulationvonFu.htm), [product](https://ptvgroup.com/en-us/solutions/products/ptv-viswalk)
+  - Oasys MassMotion (LOS maps, queuing LOS): [Fruin blog](https://www.oasys-software.com/blog/celebrating-the-legacy-of-john-j-fruin/), [event centre case](https://www.oasys-software.com/case-study/event-centre-canada-oasys-massmotion/)
+  - Thunderhead Pathfinder (SFPE and steering modes, results viewer): [getting started](https://support.thunderheadeng.com/tutorials/pathfinder/getting-started)
+  - SUMO OSM import (sidewalks, crossings, walking areas): [OSM import](https://sumo.dlr.de/docs/Networks/Import/OpenStreetMap.html), [pedestrians](https://sumo.dlr.de/docs/Simulation/Pedestrians.html)
+- Level of service: [FHWA-RD-98-107](https://www.fhwa.dot.gov/publications/research/safety/pedbike/98107/section3.cfm), [TCRP Report 165 ch. 10](https://onlinepubs.trb.org/onlinepubs/tcrp/tcrp_rpt_165ch-10.pdf).
+- OSM tagging: [Key:area:highway](https://wiki.openstreetmap.org/wiki/Key:area:highway), [Barriers](https://wiki.openstreetmap.org/wiki/Barriers), [Tag:barrier=bollard](https://wiki.openstreetmap.org/wiki/Tag:barrier%3Dbollard).
 
 ## 7. How it works (learning notes)
 
