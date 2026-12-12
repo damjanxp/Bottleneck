@@ -47,6 +47,13 @@ test("[test] import an OpenStreetMap export into the venue editor", async ({ pag
   await page.getByLabel("Import OpenStreetMap").setInputFiles({ name: "fair.osm", mimeType: "application/xml", buffer: Buffer.from(smallFair()) });
   await expect(page.getByText(/^Imported 200 × 130 m: 1 walkable area, 1 building and obstacle, 1 road, 1 suggested gate, 1 source at stops\./)).toBeVisible();
   await expect(page.getByLabel("Venue name")).toHaveValue("Small fair");
+  // The import report lists what came in, and a group can be shown on the map (D-083 R10).
+  const report = page.getByTestId("osm-report");
+  await expect(report).toBeVisible();
+  await report.locator("summary").click();
+  await expect(report.getByTestId("osm-report-roads")).toContainText("Roads for cars");
+  await report.getByTestId("osm-report-roads").getByRole("button", { name: "Show on map" }).click();
+  await expect(report.getByTestId("osm-report-roads").getByRole("button", { name: "Hide" })).toBeVisible();
   await expect(page.getByLabel("Obstacle obstacle-1")).toHaveValue("Hall 1");
   await expect(page.getByLabel("Road road-1")).toHaveValue("Bulevar");
   // Only the destination is missing: the import gives walkable ground, a gate and a source.

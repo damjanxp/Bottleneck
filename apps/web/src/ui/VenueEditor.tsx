@@ -6,7 +6,7 @@ import { addGate, addRoad, addSource, blankVenue, deleteElement, handles, moveHa
 import { canRedo, canUndo, commit, createHistory, redo, undo, type History } from "../editor/history.ts";
 import { mergePolygon, paintPath } from "../editor/paint.ts";
 import { AREA_KINDS, changeKind, duplicateElement, elementAt, moveElement, polygonOf, shapePoints, type AreaKind, type ShapeKind } from "../editor/shapes.ts";
-import { OsmError, osmToVenue, parseOsm } from "../editor/osm.ts";
+import { OsmError, osmToVenue, parseOsm, type OsmReport } from "../editor/osm.ts";
 import { DEFAULT_TRACE, simplifyPath, traceRegion } from "../editor/trace.ts";
 import { applyFix, checkVenue, hasErrors, type VenueProblem } from "../editor/venueChecks.ts";
 import { knownVenues } from "../library/catalog.ts";
@@ -16,6 +16,7 @@ import { browserStore, downscaledSize, loadVenueImage, removeVenueImage, saveVen
 import { strings } from "../strings.ts";
 import { loadVenueValidator } from "../validation/loadValidator.ts";
 import { CarParkPanel } from "./CarParkPanel.tsx";
+import { OsmReportPanel } from "./OsmReportPanel.tsx";
 import { Venue3DPreview } from "./Venue3DPreview.tsx";
 import { IconCheck, IconChevron, IconFit, IconLayers, InfoTip, QueueLoader } from "./icons.tsx";
 import { centroidOf } from "../editor/geometry.ts";
@@ -209,6 +210,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
   const show = (l: Layer) => layers[l];
   const [calPoints, setCalPoints] = useState<Point[]>([]);
   const [calDistance, setCalDistance] = useState("100");
+  const [osmReport, setOsmReport] = useState<OsmReport | null>(null);
+  const [highlight, setHighlight] = useState<{ id: string; shapes: Point[][] } | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(() => {
     const n = carriedNotice;
     return n && n.venueId === target.venue.id ? { ok: true, text: n.text } : null;
@@ -258,6 +261,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
     setMessage(null);
     setImage(null);
     setDetection(null);
+    setOsmReport(null);
+    setHighlight(null);
   };
 
   const edit = (next: Venue, coalesce: string | null = null) => {
@@ -338,6 +343,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
       setSelected(null);
       setView(bounds(r.venue));
       chooseTool("select");
+      setOsmReport(r.report);
+      setHighlight(null);
       setMessage({ ok: true, text: E.osmDone(r.report) });
     } catch (err) {
       setMessage({ ok: false, text: err instanceof OsmError ? err.message : E.osmFailed });
@@ -863,6 +870,13 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 </g>
               );
             })}
+          {highlight?.shapes.map((sh, k) =>
+            sh.length === 1 ? (
+              <circle key={`hl-${k}`} cx={(sh[0] as Point).x} cy={(sh[0] as Point).y} r={stroke * 6} fill="none" stroke={C.select} strokeWidth={stroke * 2.5} />
+            ) : (
+              <polyline key={`hl-${k}`} points={pts(sh)} fill="none" stroke={C.select} strokeWidth={stroke * 4} strokeLinejoin="round" strokeLinecap="round" opacity={0.85} />
+            ),
+          )}
           {polySel && <polygon points={pts(polySel.ring)} fill="none" stroke={C.select} strokeWidth={stroke * 2.5} />}
           {gateSel && <line x1={gateSel.line.a.x} y1={gateSel.line.a.y} x2={gateSel.line.b.x} y2={gateSel.line.b.y} stroke={C.select} strokeWidth={stroke * 5} strokeLinecap="round" opacity={0.6} />}
           {preview && <polygon points={pts(preview)} fill={KIND_FILL[kind]} stroke={C.select} strokeWidth={stroke * 2} strokeDasharray={`${stroke * 5} ${stroke * 3}`} opacity={0.85} />}
@@ -1247,6 +1261,8 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
             </div>
           </section>
         )}
+
+        {osmReport && <OsmReportPanel items={osmReport.items} shown={highlight?.id ?? null} onShow={(id, shapes) => setHighlight(id && shapes ? { id, shapes } : null)} />}
 
         <details className="group" open>
           <summary className="flex cursor-pointer items-center gap-2 px-3 py-3">
