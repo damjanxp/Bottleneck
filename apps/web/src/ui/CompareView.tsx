@@ -275,6 +275,8 @@ function Results({ run }: { run: RunState }) {
   const hasGates = !venue || venue.gateGroups.length + venue.screeningStages.length > 0;
   const rows = measureRows(runs, fixedStart, run.paired, names).filter((r) => hasGates || r.measure.key.includes("."));
   const topRows = rows.filter((r) => !r.measure.sub);
+  // The verdict counts the headline measures only; crowd comfort rows are shown in the table.
+  const verdictRows = topRows.filter((r) => !r.measure.key.startsWith("crowd."));
   const tileRows = topRows.slice(0, 4);
   const seedsPerEntry = Math.max(...runs.map((r) => r.length));
   const firstRuns = runs.map((r) => r[0] ?? null);
@@ -283,7 +285,7 @@ function Results({ run }: { run: RunState }) {
   const clock = base ? { anchor: base.timeline.eventStart ?? base.timeline.gatesOpen, fixedStart, referenceClock: base.timeline.referenceClock } : null;
 
   const verdictLine = (i: number): string => {
-    const ds = topRows.map((r) => r.differences[i]).filter((d): d is Difference => !!d);
+    const ds = verdictRows.map((r) => r.differences[i]).filter((d): d is Difference => !!d);
     const better = ds.filter((d) => d.verdict === "better").length;
     const worse = ds.filter((d) => d.verdict === "worse").length;
     const label = labels[i] ?? "";

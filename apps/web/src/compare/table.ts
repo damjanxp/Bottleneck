@@ -6,7 +6,7 @@
 
 import type { ElementReport } from "@bottleneck/schema";
 import type { RunResult } from "../batchProtocol.ts";
-import { compareBatches, compareValues, formatSummary, formatValue, measuresFor, parkingMeasures, summariseMeasure, type Difference, type Measure } from "./measures.ts";
+import { compareBatches, crowdMeasures, compareValues, formatSummary, formatValue, measuresFor, parkingMeasures, summariseMeasure, type Difference, type Measure } from "./measures.ts";
 
 export interface MeasureRow {
   measure: Measure;
@@ -24,7 +24,7 @@ export function measureRows(runs: readonly (readonly RunResult[])[], fixedStart:
   const base = runs[0] ?? [];
   // Car measures follow the lots and barriers of the first run that has cars.
   const sample = runs.flat().find((r) => r.metrics.parking)?.metrics ?? null;
-  return [...measuresFor(fixedStart), ...parkingMeasures(sample, name)]
+  return [...measuresFor(fixedStart), ...parkingMeasures(sample, name), ...crowdMeasures(runs.flat().map((r) => r.metrics))]
     .map((measure) => {
       const values = runs.map((rs) => rs.map((r) => measure.read(r.metrics)));
       const cells = values.map((vs) => {

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentState, type LaneLayout, type LaneLive, type LaneReport } from "@bottleneck/engine";
-import type { ElementReport, LanePeriod } from "@bottleneck/schema";
+import type { CrowdMetrics, ElementReport, LanePeriod } from "@bottleneck/schema";
 import { formatCount, formatDuration, formatPercent, formatRelativeClock, formatWallClock } from "../sim/format.ts";
 import type { Headline, HeadlineKind } from "../sim/headline.ts";
 import type { ParameterRow } from "../sim/parameters.ts";
 import type { EventPhase } from "../sim/parking.ts";
 import { strings } from "../strings.ts";
 import { IconChevron, InfoTip } from "./icons.tsx";
+import { CrowdSummary, PressureMeter, Readout, StoryChip, levelWord } from "./kit.tsx";
 import { ShapeIcon, stateShape } from "./Legend.tsx";
-import { btnGhost, btnSmall, cardTitle, chip, chipAccent, chipBad, chipWarn, details, detailsSummary, num, panel, pressureBg, pressureLevel, pressureStyle, pressureText, th } from "./styles.ts";
+import { btnGhost, btnSmall, cardTitle, chip, chipBad, chipWarn, details, detailsSummary, num, panel, pressureBg, pressureLevel, pressureStyle, pressureText, th } from "./styles.ts";
 
 // ---- Shared pieces of the inspector (redesign 2: a quiet control room, numbers first).
 
@@ -205,6 +206,15 @@ export function Headlines({ items, clock, total }: { items: Headline[]; clock: C
   );
 }
 
+/** Crowd comfort of the run so far (level of service, minutes at E or worse, waiting outside). Absent for runs without the metric. */
+export function CrowdCard({ crowd, clock }: { crowd: CrowdMetrics; clock: ClockInfo }) {
+  return (
+    <Section id="crowd-heading" title={strings.crowd.heading} hint={strings.crowd.hint} collapsible>
+      <CrowdSummary crowd={crowd} formatAt={(t) => formatRelativeClock(t, clock.anchor, clock.fixedStart)} />
+    </Section>
+  );
+}
+
 /** The worst lane right now: one line with a pressure stripe, and "+1 lane". */
 export function WorstLane({ name, queue, onAddLane, addDisabled }: { name: string | null; queue: number; onAddLane?: () => void; addDisabled?: boolean }) {
   const W = strings.worstLane;
@@ -228,6 +238,7 @@ export function WorstLane({ name, queue, onAddLane, addDisabled }: { name: strin
             </>
           )}
         </p>
+        <PressureMeter className="mt-1.5" u={calm ? 0 : queuePressure(queue)} level={level} />
       </div>
       {!calm && onAddLane && (
         <button type="button" className={btnSmall} onClick={onAddLane} disabled={addDisabled} title={W.addLaneHint}>
@@ -348,17 +359,13 @@ export function ParametersList({ rows }: { rows: ParameterRow[] }) {
 export function ClockDisplay({ time, clock, phase, live = false }: { time: number; clock: ClockInfo; phase?: EventPhase; live?: boolean }) {
   const C = strings.clock;
   return (
-    <div className="flex items-center gap-3">
-      <div className="flex items-baseline gap-2.5" aria-label={C.eventClock}>
-        <span className={`font-mono text-2xl font-semibold tracking-tight text-fg tabular-nums ${live ? "glow-text" : ""}`}>{formatRelativeClock(time, clock.anchor, clock.fixedStart)}</span>
-        <span className="font-mono text-xs text-subtle tabular-nums">{formatWallClock(clock.referenceClock, time, true)}</span>
-      </div>
+    <Readout clock={formatRelativeClock(time, clock.anchor, clock.fixedStart)} secondary={formatWallClock(clock.referenceClock, time, true)} live={live} label={C.eventClock}>
       {phase && (
-        <span className={phase === "departures" ? chipAccent : chip} aria-label={C.phaseLabel} data-phase={phase}>
-          {C.phases[phase]}
+        <span aria-label={C.phaseLabel} data-phase={phase}>
+          <StoryChip tone={phase === "departures" ? "accent" : undefined}>{C.phases[phase]}</StoryChip>
         </span>
       )}
-    </div>
+    </Readout>
   );
 }
 
@@ -416,6 +423,7 @@ export function CapacityTable({
                   <div className="mt-1.5 flex items-center gap-2">
                     <div className="pressure-bar flex-1" style={pressureStyle(e.peakUtilisation)} />
                     <span className={`${num} w-9 text-right text-xs ${pressureText[level]}`}>{formatPercent(e.peakUtilisation)}</span>
+                    <span className={`w-16 font-mono text-[10.5px] ${pressureText[level]}`}>{levelWord(level)}</span>
                     {over && (
                       <span className={`${chipBad} px-1.5 py-0`} title={C.overHint}>
                         {C.over}
