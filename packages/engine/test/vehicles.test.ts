@@ -136,7 +136,9 @@ describe("departures", () => {
     // moving up to the stop line once the previous one has gone: one car spacing (carLength + carGap)
     // at 25 km/h, noticed at the end of a 0.25 s tick.
     const lag = (37 + 12) / 1.3 + VEHICLE_DEFAULTS.carBoardDelay + VEHICLE_DEFAULTS.parkManoeuvre + 18 / (8 / 3.6) + 20 / (25 / 3.6);
-    const moveUp = (VEHICLE_DEFAULTS.carLength + VEHICLE_DEFAULTS.carGap) / (25 / 3.6) + 0.25;
+    // With the Intelligent Driver Model (D-083 R5) the next car starts from standing: about half the
+    // spacing accelerating and half braking at about 1.1 m/s².
+    const moveUp = 2 * Math.sqrt((VEHICLE_DEFAULTS.carLength + VEHICLE_DEFAULTS.carGap) / 1.1) + 0.25;
     const expected = N * s + (N - 1) * moveUp + lag;
     console.log(`time to empty: ${T.toFixed(1)} s; N·s = ${N * s} s; N·s + walking and driving ≈ ${expected.toFixed(1)} s`);
     expect(T).toBeGreaterThanOrEqual(N * s);

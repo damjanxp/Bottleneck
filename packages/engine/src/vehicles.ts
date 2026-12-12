@@ -176,6 +176,20 @@ const OVERFLOW_DIVERT = 1;
 const OVERFLOW_LEAVE = 2;
 
 const STOP_MARGIN = 0.5;
+/**
+ * Intelligent Driver Model (D-083 R5; Treiber, Hennecke & Helbing 2000), urban values (assumed):
+ * minimum gap s₀, comfortable braking b, hardest braking, exponent 4; per driver a time headway in
+ * [IDM_T_MIN, IDM_T_MAX] and a maximum acceleration in [IDM_A_MIN, IDM_A_MAX]. A car within
+ * IDM_SNAP of a stop it is braking for at walking pace pulls up to it.
+ */
+const IDM_S0 = 2;
+const IDM_B = 1.5;
+const IDM_B_MAX = 8;
+const IDM_T_MIN = 1;
+const IDM_T_MAX = 2;
+const IDM_A_MIN = 0.8;
+const IDM_A_MAX = 1.4;
+const IDM_SNAP = 0.5;
 const AT_STOP = 1e-6;
 /**
  * A car turning into or out of a stall stands across the aisle at the stall's access point (its body
@@ -323,6 +337,8 @@ export const CAR_ARRAYS = [
   "movedTick",
   "prevEdge",
   "prevLane",
+  "speed",
+  "accel",
 ] as const;
 export type CarArrayName = (typeof CAR_ARRAYS)[number];
 
@@ -365,6 +381,9 @@ class CarStore {
   /** The edge lane the car came from onto its edge (its rear may still be there), −1 if none. */
   readonly prevEdge: Int32Array;
   readonly prevLane: Int32Array;
+  /** Speed along the edge (m/s) and the last tick's acceleration (m/s², negative when braking), D-083 R5. */
+  readonly speed: Float64Array;
+  readonly accel: Float64Array;
 
   constructor(n: number) {
     this.state = new Uint8Array(n);
@@ -398,6 +417,8 @@ class CarStore {
     this.movedTick = new Float64Array(n).fill(-1);
     this.prevEdge = new Int32Array(n).fill(-1);
     this.prevLane = new Int32Array(n).fill(-1);
+    this.speed = new Float64Array(n);
+    this.accel = new Float64Array(n);
   }
 }
 
@@ -499,6 +520,9 @@ export interface VehicleReportInputs {
 
 export class VehicleWorld {
   readonly carCount: number;
+  /** Per car, fixed: IDM desired time headway (s) and maximum acceleration (m/s²). */
+  private readonly headway: Float64Array;
+  private readonly maxAccel: Float64Array;
   readonly network: RoadNetwork;
   readonly groups: BarrierGroup[] = [];
   readonly lots: LotModel[] = [];
@@ -569,6 +593,13 @@ export class VehicleWorld {
     this.settings = settings;
     this.carCount = spec.first.length;
     this.spacing = settings.carLength + settings.carGap;
+    // Driver style (D-083 R5, stream DriverStyle): desired time headway and maximum acceleration.
+    this.headway = new Float64Array(this.carCount);
+    this.maxAccel = new Float64Array(this.carCount);
+    for (let c = 0; c < this.carCount; c++) {
+      this.headway[c] = IDM_T_MIN + (IDM_T_MAX - IDM_T_MIN) * uniform(settings.seed, RandomStream.DriverStyle, c, 0);
+      this.maxAccel[c] = IDM_A_MIN + (IDM_A_MAX - IDM_A_MIN) * uniform(settings.seed, RandomStream.DriverStyle, c, 1);
+    }
     const overrides = scenario.overrides ?? {};
     const roads = venue.roads ?? [];
     const lots = venue.parkingLots ?? [];
@@ -1349,6 +1380,8 @@ export class VehicleWorld {
 
   /** Puts a car into an edge lane at `pos`, keeping the list ordered front first. */
   private insertCar(car: number, edge: number, lane: number, pos: number, tick: number): void {
+    // Onto the road from a source's backlog or out of a stall (D-083 R5): starts from standing.
+    this.cars.speed[car] = 0;
     const list = this.listOf(edge, lane);
     let k = 0;
     while (k < list.length && (this.cars.pos[list[k] as number] as number) > pos) k++;
@@ -1836,14 +1869,17 @@ export class VehicleWorld {
         continue;
       }
       const vmax = e.speed * dt;
-      const desired = pos + vmax;
       // The tightest constraint ahead; `held` if it is one that makes a queue (the car in front,
       // an unserved barrier, a full next edge), as opposed to the car's own target or a crossing.
+      // leaderV: the speed of what sets it (the car in front; 0 for a stop line).
       let limit = Infinity;
       let held = false;
       let stopsHere = false;
+      let leaderV = 0;
+      const v = cars.speed[car] as number;
       if (k > 0) {
         limit = (cars.pos[list[k - 1] as number] as number) - this.spacing;
+        leaderV = cars.speed[list[k - 1] as number] as number;
         held = true;
       }
       if (phase === Phase.AtEntry || phase === Phase.AtExit) {
@@ -1852,6 +1888,7 @@ export class VehicleWorld {
           stopsHere = true;
           if (g.stopPos < limit) {
             limit = g.stopPos;
+            leaderV = 0;
             held = true;
           }
         }
@@ -1860,6 +1897,7 @@ export class VehicleWorld {
         stopsHere = true;
         if ((cars.tPos[car] as number) < limit) {
           limit = cars.tPos[car] as number;
+          leaderV = 0;
           held = false;
         }
       }
@@ -1868,6 +1906,8 @@ export class VehicleWorld {
         const room = this.roomBeyond(car, edge, phase);
         if (e.length + room < limit) {
           limit = e.length + room;
+          // The car beyond is driving on: assume it keeps our speed.
+          leaderV = v;
           held = true;
         }
       }
@@ -1876,6 +1916,7 @@ export class VehicleWorld {
         const line = (blocks[j] as number) - MANOEUVRE_CLEAR;
         if (pos <= line + AT_STOP && line < limit) {
           limit = line;
+          leaderV = 0;
           held = false;
         }
       }
@@ -1883,16 +1924,41 @@ export class VehicleWorld {
       for (let j = 0; j < crossings.length; j += 2) {
         const ci = crossings[j] as number;
         if (this.pedOnCrossing[ci] === 0) continue;
-        const line = (crossings[j + 1] as number) - (this.crossings[ci] as CrossingModel).half - STOP_MARGIN;
-        if (pos <= line + AT_STOP && line < limit) {
+        const edgeAt = (crossings[j + 1] as number) - (this.crossings[ci] as CrossingModel).half;
+        const line = edgeAt - STOP_MARGIN;
+        // A car just past its stop line, not yet on the crossing and slow enough, still stops (D-083 R5).
+        const canStop = pos < edgeAt && (v * v) / (2 * IDM_B_MAX) < edgeAt - pos;
+        if ((pos <= line + AT_STOP || canStop) && line < limit) {
           limit = line;
+          leaderV = 0;
           held = false;
         }
       }
+      // Intelligent Driver Model: accelerate towards the edge's speed, brake for what is ahead.
+      const a = this.maxAccel[car] as number;
+      const ratio = v / e.speed;
+      const r2 = ratio * ratio;
+      let acc = 1 - r2 * r2;
+      if (limit !== Infinity) {
+        const gap = limit - pos + IDM_S0;
+        let want = IDM_S0 + v * (this.headway[car] as number) + (v * (v - leaderV)) / (2 * Math.sqrt(a * IDM_B));
+        if (want < IDM_S0) want = IDM_S0;
+        const q = want / (gap > 0.1 ? gap : 0.1);
+        acc -= q * q;
+      }
+      acc *= a;
+      if (acc < -IDM_B_MAX) acc = -IDM_B_MAX;
+      let vNew = v + acc * dt;
+      if (vNew < 0) vNew = 0;
+      let desired = pos + 0.5 * (v + vNew) * dt;
+      // Pull up to a stop line (IDM only approaches it asymptotically).
+      if (leaderV === 0 && limit !== Infinity && limit - desired < IDM_SNAP && vNew < 1.5) desired = limit > desired ? limit : desired;
       if (k === 0 && !stopsHere && desired > e.length && limit >= e.length && !this.blockedAt(car, edge, cars.lane[car] as number, k, list, pos, e.length)) {
         // Reaching the end of the edge: on to the next one if it has room.
         const r = this.transfer(car, edge, desired - e.length, tick);
         if (r === 1) {
+          cars.accel[car] = (vNew - v) / dt;
+          cars.speed[car] = vNew;
           list.splice(k, 1);
           continue;
         }
@@ -1917,7 +1983,14 @@ export class VehicleWorld {
       }
       if (newPos !== pos) this.progressed = true;
       cars.pos[car] = newPos;
-      if (held && limit < desired && newPos - pos < 0.5 * vmax) cars.queued[car] = 1;
+      // Held back harder than the model's step (a stop line, another car's body): slower.
+      const moved = (newPos - pos) / dt;
+      const vEnd = newPos >= desired - 1e-9 ? vNew : Math.min(vNew, moved);
+      cars.accel[car] = (vEnd - v) / dt;
+      cars.speed[car] = vEnd;
+      // Queued: held up by the car in front, a barrier or a full road, and crawling (with the IDM a
+      // car standing in a queue does not try to drive past what holds it).
+      if (held && limit - newPos < this.spacing && newPos - pos < 0.5 * vmax) cars.queued[car] = 1;
       this.arrive(car, edge, newPos);
       if (cars.edge[car] !== edge) {
         // Reached its road end: no longer in this list.
@@ -2185,6 +2258,7 @@ export class VehicleWorld {
       out[4 * n + i] = c.hx[i] as number;
       out[5 * n + i] = c.hy[i] as number;
       out[6 * n + i] = c.state[i] as number;
+      out[7 * n + i] = c.accel[i] as number;
     }
   }
 

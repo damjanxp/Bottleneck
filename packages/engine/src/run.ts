@@ -170,11 +170,12 @@ export function snapshotLength(agentCount: number): number {
  * writeVehicleSnapshot() fills a Float32Array the same way for cars, one block of `vehicleCount`
  * values per field: x, y (venue metres, the centre of the car on its lane), vx, vy (m/s, for
  * extrapolation), hx, hy (unit heading: kept while stopped, pointing into the stall when parked),
- * state (an AgentState value; Pending, Departed and TurnedAway cars are not on the map).
+ * state (an AgentState value; Pending, Departed and TurnedAway cars are not on the map), accel
+ * (m/s² along the way, negative when braking: brake lights below −0.5; D-083 R5).
  * Field f of car c: buffer[f·vehicleCount + c].
  */
-export const VehicleSnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, HX: 4, HY: 5, State: 6 } as const;
-export const VEHICLE_SNAPSHOT_FIELDS = 7;
+export const VehicleSnapshotField = { X: 0, Y: 1, VX: 2, VY: 3, HX: 4, HY: 5, State: 6, Accel: 7 } as const;
+export const VEHICLE_SNAPSHOT_FIELDS = 8;
 
 export function vehicleSnapshotLength(vehicleCount: number): number {
   return VEHICLE_SNAPSHOT_FIELDS * vehicleCount;
@@ -544,6 +545,8 @@ const MEET_RADIUS_2 = 4 * 4;
 const CORRECTION_PASSES = 3;
 /** Off the walking grid (car parks), a waypoint within this distance counts as reached (m). */
 const OFF_GRID_REACHED = 0.5;
+/** Cars yield to people within this distance of a crossing's edge, walking towards it (m, D-083 R5). */
+const YIELD_KERB = 2;
 /** Share of the way a person's facing turns towards the walking direction per tick (D-083). */
 const HEAD_TURN = 0.35;
 /** Largest body radius (a wheelchair, D-083 R1): neighbour lookups reach this far beyond one's own. */
@@ -3375,7 +3378,16 @@ class PedestrianRun implements Run {
       if ((st !== AgentState.Walking && st !== AgentState.Queuing) || mode === Mode.ExitCar || mode === Mode.ToCar) continue;
       for (let c = 0; c < w.crossings.length; c++) {
         const cr = w.crossings[c] as { ax: number; ay: number; bx: number; by: number; half: number };
-        if (segmentDistance(a.x[i] as number, a.y[i] as number, cr.ax, cr.ay, cr.bx, cr.by) <= cr.half) w.pedOnCrossing[c] = 1;
+        const x = a.x[i] as number;
+        const y = a.y[i] as number;
+        const d = segmentDistance(x, y, cr.ax, cr.ay, cr.bx, cr.by);
+        if (d <= cr.half) w.pedOnCrossing[c] = 1;
+        else if (d <= cr.half + YIELD_KERB) {
+          // Drivers also yield to someone about to step onto the crossing (D-083 R5): within 2 m of
+          // it and walking towards it.
+          const ahead = segmentDistance(x + (a.vx[i] as number) * 0.5, y + (a.vy[i] as number) * 0.5, cr.ax, cr.ay, cr.bx, cr.by);
+          if (ahead < d - 0.1) w.pedOnCrossing[c] = 1;
+        }
       }
     }
   }

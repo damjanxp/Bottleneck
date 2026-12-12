@@ -3,7 +3,8 @@
  * round's engine rules as they land (crowd movement, groups, queues).
  */
 import { describe, expect, it } from "vitest";
-import { Activity, AgentState, PersonKind, SnapshotField, createRun, diamondAngle, headingFromDiamond, snapshotLength } from "../src/index.ts";
+import { Activity, AgentState, PersonKind, SnapshotField, VehicleSnapshotField, createRun, diamondAngle, headingFromDiamond, snapshotLength, vehicleSnapshotLength } from "../src/index.ts";
+import { parkingScenario, parkingVenue } from "./parkingFixtures.ts";
 import { formationSlot } from "../src/behaviour.ts";
 import type { Scenario, Venue } from "@bottleneck/schema";
 import { scenarioMinimal, venueMinimal } from "./runFixtures.ts";
@@ -261,4 +262,34 @@ describe("queue behaviour (D-083 R4)", () => {
     expect(median).toBeGreaterThan(800);
     expect(median).toBeLessThan(1000);
   });
+});
+
+describe("cars (D-083 R5)", () => {
+  it("drive by the Intelligent Driver Model: gentle accelerations, hard braking only when needed, no faster than the road", () => {
+    const run = createRun(parkingVenue({ perRow: 30 }), parkingScenario({ cars: 80, window: 600 }));
+    const w = run.debug.vehicles!;
+    const buf = new Float32Array(vehicleSnapshotLength(run.vehicleCount));
+    let maxAcc = 0;
+    let minAcc = 0;
+    let braking = 0;
+    let moving = 0;
+    while (!run.done) {
+      run.step();
+      run.writeVehicleSnapshot(buf);
+      for (let c = 0; c < w.carCount; c++) {
+        if (w.cars.state[c] !== AgentState.Driving) continue;
+        const acc = buf[VehicleSnapshotField.Accel * run.vehicleCount + c]!;
+        expect(acc).toBeCloseTo(w.cars.accel[c]!, 4);
+        if (acc > maxAcc) maxAcc = acc;
+        if (acc < minAcc) minAcc = acc;
+        if (acc < -0.5) braking++;
+        if (w.cars.speed[c]! > 0.5) moving++;
+        expect(w.cars.speed[c]!).toBeLessThan(50 / 3.6 + 1e-9);
+      }
+    }
+    expect(run.drained).toBe(true);
+    expect(maxAcc).toBeLessThanOrEqual(1.4 + 1e-9);
+    expect(braking).toBeGreaterThan(0);
+    expect(moving).toBeGreaterThan(1000);
+  }, 120_000);
 });
