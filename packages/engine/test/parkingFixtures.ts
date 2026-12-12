@@ -9,6 +9,9 @@
  *                      └──────── aisle (10,30)→(50,30) ┘
  *                 stalls in two rows along the aisle (above and below it)
  *
+ * Stalls are 2.5 m wide: a lot with more than 12 stalls per row is longer than 40 m (its exit road
+ * moves east with it, see lotEnd).
+ *
  * Lot B (if asked for) is the same shape at x = 80..110. Occupants walk from the stall to the
  * walking exit (30, 40) and across a plaza (0..60 × 40..80) to a hall at its far side.
  */
@@ -30,10 +33,16 @@ export interface LotOptions {
   paymentMode?: "payStation" | "payAtBarrier" | "prepaid";
 }
 
+/** x of the east end of a lot's aisle (its exit road) starting at x0 with `perRow` stalls per row 2.5 m wide. */
+export function lotEnd(x0: number, perRow: number): number {
+  return x0 + Math.max(40, 8 + 2.5 * perRow);
+}
+
 export function parkingVenue(o: LotOptions = {}): Venue {
   const perRow = o.perRow ?? 12;
+  const xEnd = lotEnd(10, perRow);
   const lot = (id: string, x0: number, rows: number) => {
-    const x1 = x0 + 40;
+    const x1 = lotEnd(x0, rows);
     return {
       id,
       name: id,
@@ -58,18 +67,19 @@ export function parkingVenue(o: LotOptions = {}): Venue {
   const roads: NonNullable<Venue["roads"]> = [
     { id: "public", name: "Public road", points: [pt(-60, 0), pt(140, 0)], direction: "twoWay", laneCount: 1, freeSpeed: 50, publicRoad: true },
     { id: "entry-a-road", points: [pt(10, 0), pt(10, 30)], direction: "oneWay", laneCount: 1 },
-    { id: "exit-a-road", points: [pt(50, 30), pt(50, 0)], direction: "oneWay", laneCount: 1 },
+    { id: "exit-a-road", points: [pt(xEnd, 30), pt(xEnd, 0)], direction: "oneWay", laneCount: 1 },
   ];
   const barriers: NonNullable<Venue["vehicleBarriers"]> = [
     { id: "lot-a-entry", name: "Entry A", roadId: "entry-a-road", position: pt(10, 20), kind: "entry", laneCount: 1, serviceType: o.entryType ?? "ticket" },
-    { id: "lot-a-exit", name: "Exit A", roadId: "exit-a-road", position: pt(50, 10), kind: "exit", laneCount: o.exitLanes ?? 1, serviceType: "ticket" },
+    { id: "lot-a-exit", name: "Exit A", roadId: "exit-a-road", position: pt(xEnd, 10), kind: "exit", laneCount: o.exitLanes ?? 1, serviceType: "ticket" },
   ];
   if ((o.lotBPerRow ?? 0) > 0) {
     lots.push(lot("lot-b", 80, o.lotBPerRow as number));
     roads.push({ id: "entry-b-road", points: [pt(80, 0), pt(80, 30)], direction: "oneWay", laneCount: 1 });
-    roads.push({ id: "exit-b-road", points: [pt(120, 30), pt(120, 0)], direction: "oneWay", laneCount: 1 });
+    const xb = lotEnd(80, o.lotBPerRow as number);
+    roads.push({ id: "exit-b-road", points: [pt(xb, 30), pt(xb, 0)], direction: "oneWay", laneCount: 1 });
     barriers.push({ id: "lot-b-entry", name: "Entry B", roadId: "entry-b-road", position: pt(80, 20), kind: "entry", laneCount: 1, serviceType: "ticket" });
-    barriers.push({ id: "lot-b-exit", name: "Exit B", roadId: "exit-b-road", position: pt(120, 10), kind: "exit", laneCount: 1, serviceType: "ticket" });
+    barriers.push({ id: "lot-b-exit", name: "Exit B", roadId: "exit-b-road", position: pt(xb, 10), kind: "exit", laneCount: 1, serviceType: "ticket" });
   }
   return {
     schemaVersion: 1,
@@ -232,11 +242,12 @@ export function referenceVenueWithCars(base: Venue): Venue {
  */
 export function crossingVenue(): Venue {
   const v = parkingVenue({ perRow: 30 });
+  const x = lotEnd(10, 30);
   return {
     ...v,
-    walkableAreas: [...v.walkableAreas, { id: "footpath", polygon: { outer: rect(38, 18, 62, 26) } }],
-    sources: [{ id: "stop", name: "Stop", position: pt(40, 22), share: 1 }],
-    destinations: [...v.destinations, { id: "kiosk", name: "Kiosk", area: { outer: rect(58, 18, 62, 26) } }],
-    crossings: [{ id: "zebra", a: pt(47, 22), b: pt(53, 22), width: 3 }],
+    walkableAreas: [...v.walkableAreas, { id: "footpath", polygon: { outer: rect(x - 12, 18, x + 12, 26) } }],
+    sources: [{ id: "stop", name: "Stop", position: pt(x - 10, 22), share: 1 }],
+    destinations: [...v.destinations, { id: "kiosk", name: "Kiosk", area: { outer: rect(x + 8, 18, x + 12, 26) } }],
+    crossings: [{ id: "zebra", a: pt(x - 3, 22), b: pt(x + 3, 22), width: 3 }],
   };
 }

@@ -258,7 +258,12 @@ describe("a car park with a pay station, two exit lanes and departures", () => {
   const run = createRun(venue, scenario);
   const layout = run.vehicleLayout!;
   const world = run.debug.vehicles!;
-  const polylines = [...layout.roads.map((r) => r.points), ...layout.aisles.map((a) => a.points)];
+  // Each road, aisle and widened barrier approach with the half width of its surface (D-083 R5).
+  const surfaces = [
+    ...layout.roads.map((r) => ({ points: r.points, half: (r.laneCount * layout.laneWidth * (r.direction === "twoWay" ? 2 : 1)) / 2 })),
+    ...layout.aisles.map((a) => ({ points: a.points, half: layout.laneWidth })),
+    ...layout.approaches.map((a) => ({ points: a.points, half: a.width / 2 })),
+  ];
   let offRoad = 0;
   let checked = 0;
   let m: RunMetrics;
@@ -272,7 +277,7 @@ describe("a car park with a pay station, two exit lanes and departures", () => {
         const x = (c.x[k] as number) + run.debug.model.frame.originX;
         const y = (c.y[k] as number) + run.debug.model.frame.originY;
         checked++;
-        if (Math.min(...polylines.map((p) => distanceToPolyline(p, x, y))) > 1.5 + 1e-6) offRoad++;
+        if (!surfaces.some((p) => distanceToPolyline(p.points, x, y) <= p.half)) offRoad++;
       }
     });
     m = run.metrics();

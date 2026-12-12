@@ -33,7 +33,7 @@ export type Probability = number;
  */
 export type BarrierServiceType = "ticket" | "plate" | "card" | "payAtBarrier";
 /**
- * Which free stall a car takes: the one quickest to drive to from its entry barrier, or the one nearest to the lot's walking exit.
+ * Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter stallSearch.
  */
 export type StallChoice = "nearestEntry" | "nearestWalkingExit";
 /**
@@ -577,6 +577,7 @@ export interface ScenarioParameters {
    */
   parkManoeuvre?: number;
   demographics?: Demographics;
+  stallSearch?: StallSearch;
 }
 /**
  * Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).
@@ -586,6 +587,14 @@ export interface Demographics {
   reducedMobility?: Probability;
   wheelchair?: Probability;
   familyShare?: Probability;
+}
+/**
+ * How drivers look for a stall inside a car park, as relative shares of three kinds of driver (default firstFree 0.45, cruise 0.35, random 0.2, assumed): firstFree takes the first free stall it passes that is good enough for it; cruise drives towards the best stalls (by the lot's stallChoice) and takes the best free one there, looping if it was taken; random picks a stall on a whim among the better half of the free stalls. Above 85% occupancy everybody takes the first free stall they pass.
+ */
+export interface StallSearch {
+  firstFree?: number;
+  cruise?: number;
+  random?: number;
 }
 /**
  * Changes to one element, keyed by its id: a gate group, screening stage, pay station, vehicle barrier or parking lot. Fields that do not apply to the element are ignored. scanFailureRate is the scan failure rate of a gate group and the misread rate of a plate-recognition barrier; serviceType applies to vehicle barriers; paymentMode, stallChoice and overflow to parking lots.

@@ -282,6 +282,29 @@
         },
         "demographics": {
           "$ref": "#/definitions/Demographics"
+        },
+        "stallSearch": {
+          "$ref": "#/definitions/StallSearch"
+        }
+      }
+    },
+    "StallSearch": {
+      "title": "StallSearch",
+      "description": "How drivers look for a stall inside a car park, as relative shares of three kinds of driver (default firstFree 0.45, cruise 0.35, random 0.2, assumed): firstFree takes the first free stall it passes that is good enough for it; cruise drives towards the best stalls (by the lot's stallChoice) and takes the best free one there, looping if it was taken; random picks a stall on a whim among the better half of the free stalls. Above 85% occupancy everybody takes the first free stall they pass.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "firstFree": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cruise": {
+          "type": "number",
+          "minimum": 0
+        },
+        "random": {
+          "type": "number",
+          "minimum": 0
         }
       }
     },

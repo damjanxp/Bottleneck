@@ -23,10 +23,17 @@
  * Lanes: an edge has `lanes` parallel lanes (per direction). Lane k is drawn offset to the right of
  * the driving direction (the right-hand side in the y-down picture, as for gate lines, D-016):
  * on a two-way road by (k + 0.5) lane widths from the centreline, on a one-way road centred.
+ * The offset is mitred at the polyline's corners (D-083 R5): a lane is a continuous line, so a car
+ * following it never jumps sideways at a bend. An edge widened for a barrier (widen()) fans its
+ * extra lanes out over its first LANE_RAMP metres from where its original lanes were.
  */
 
 export const SNAP = 1;
 export const LANE_WIDTH = 3;
+/** Metres over which the lanes of a widened edge (a barrier approach) fan out from the original ones. */
+export const LANE_RAMP = 12;
+/** Mitre vectors longer than this (very sharp corners) are shortened. */
+const MITRE_LIMIT = 2;
 
 export interface PolylineInput {
   /** Local coordinates, at least two points. */
@@ -55,6 +62,14 @@ export interface Edge {
   readonly length: number;
   /** Lanes in this direction (a barrier can widen its approach, see widen()). */
   lanes: number;
+  /** Lanes as drawn, before widen(). */
+  readonly drawnLanes: number;
+  /**
+   * Per vertex, the unit-offset (mitre) vector to the right of the driving direction: the lane at
+   * sideways offset s passes through vertex k + s·(mx[k], my[k]).
+   */
+  readonly mx: Float64Array;
+  readonly my: Float64Array;
   readonly speed: number;
   readonly publicRoad: boolean;
   readonly kind: number;
@@ -166,6 +181,7 @@ export class RoadNetwork {
       cum[k] = (cum[k - 1] as number) + Math.sqrt(dx * dx + dy * dy);
     }
     const id = this.edges.length;
+    const { mx, my } = mitres(xs, ys);
     this.edges.push({
       id,
       from,
@@ -175,6 +191,9 @@ export class RoadNetwork {
       cum,
       length: cum[xs.length - 1] as number,
       lanes: p.lanes,
+      drawnLanes: p.lanes,
+      mx,
+      my,
       speed: p.speed,
       publicRoad: p.publicRoad,
       kind: p.kind,
@@ -303,9 +322,23 @@ export class RoadNetwork {
     return this.nextEdge(e.to, t.from);
   }
 
+  /** Sideways offset (to the right of the driving direction) of lane `lane` of `edge` at `pos`. */
+  laneOffset(edge: number, pos: number, lane: number): number {
+    const e = this.edges[edge] as Edge;
+    const side = e.twoWay ? (lane + 0.5) * LANE_WIDTH : (lane - (e.lanes - 1) / 2) * LANE_WIDTH;
+    if (e.lanes === e.drawnLanes || pos >= LANE_RAMP) return side;
+    // Widened (a barrier approach): the extra lanes fan out from the drawn ones.
+    const k = Math.min(lane, e.drawnLanes - 1);
+    const from = e.twoWay ? (k + 0.5) * LANE_WIDTH : (k - (e.drawnLanes - 1) / 2) * LANE_WIDTH;
+    const f = Math.max(0, pos) / LANE_RAMP;
+    // Smoothstep: the lane leaves and joins its final line without a kink.
+    return from + (side - from) * f * f * (3 - 2 * f);
+  }
+
   /**
-   * Position, heading and the lane's sideways offset at `pos` on `edge`, lane `lane`. Writes into
-   * `out`: [x, y, hx, hy] in local metres (heading is a unit vector).
+   * Position and heading at `pos` on `edge`, lane `lane`. Writes into `out`: [x, y, hx, hy] in
+   * local metres (the heading is the unit direction of the edge's segment there). The lane is the
+   * edge's polyline offset sideways with mitred corners, so it is continuous.
    */
   pointAt(edge: number, pos: number, lane: number, out: Float64Array): void {
     const e = this.edges[edge] as Edge;
@@ -327,13 +360,61 @@ export class RoadNetwork {
     const f = seg > 0 ? Math.min(1, Math.max(0, (pos - (cum[lo] as number)) / seg)) : 0;
     const hx = seg > 0 ? dx / seg : 1;
     const hy = seg > 0 ? dy / seg : 0;
-    const side = e.twoWay ? (lane + 0.5) * LANE_WIDTH : (lane - (e.lanes - 1) / 2) * LANE_WIDTH;
-    // Right of the driving direction in the y-down picture: (−hy, hx).
-    out[0] = x0 + dx * f - hy * side;
-    out[1] = y0 + dy * f + hx * side;
+    const side = this.laneOffset(edge, pos, lane);
+    const mx = (e.mx[lo] as number) + ((e.mx[hi] as number) - (e.mx[lo] as number)) * f;
+    const my = (e.my[lo] as number) + ((e.my[hi] as number) - (e.my[lo] as number)) * f;
+    out[0] = x0 + dx * f + mx * side;
+    out[1] = y0 + dy * f + my * side;
     out[2] = hx;
     out[3] = hy;
   }
+}
+
+/**
+ * Mitre vectors of a polyline in driving order: at each vertex, the vector v with v·n = 1 for the
+ * right-hand normals n = (−hy, hx) of the segments meeting there (y-down picture, D-016), so a line
+ * offset by s along v stays s away from both segments. Ends use their segment's normal.
+ */
+function mitres(xs: readonly number[], ys: readonly number[]): { mx: Float64Array; my: Float64Array } {
+  const n = xs.length;
+  const nx: number[] = [];
+  const ny: number[] = [];
+  for (let k = 1; k < n; k++) {
+    const dx = (xs[k] as number) - (xs[k - 1] as number);
+    const dy = (ys[k] as number) - (ys[k - 1] as number);
+    const len = Math.sqrt(dx * dx + dy * dy);
+    nx.push(len > 0 ? -dy / len : 0);
+    ny.push(len > 0 ? dx / len : 1);
+  }
+  const mx = new Float64Array(n);
+  const my = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const a = Math.max(0, k - 1);
+    const b = Math.min(n - 2, k);
+    const ax = nx[a] ?? 0;
+    const ay = ny[a] ?? 1;
+    const bx = nx[b] ?? ax;
+    const by = ny[b] ?? ay;
+    let vx = ax + bx;
+    let vy = ay + by;
+    const dot = vx * ax + vy * ay;
+    if (dot > 1e-9) {
+      vx /= dot;
+      vy /= dot;
+      const l = Math.sqrt(vx * vx + vy * vy);
+      if (l > MITRE_LIMIT) {
+        vx *= MITRE_LIMIT / l;
+        vy *= MITRE_LIMIT / l;
+      }
+    } else {
+      // A U-turn in the polyline: keep the first segment's normal.
+      vx = ax;
+      vy = ay;
+    }
+    mx[k] = vx;
+    my[k] = vy;
+  }
+  return { mx, my };
 }
 
 // ---------------------------------------------------------------------------------------------
