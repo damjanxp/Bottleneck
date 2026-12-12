@@ -12,10 +12,12 @@
 import * as THREE from "three";
 import { GeoBuilder, type Rgb, TriList, linear } from "./geometryKit.ts";
 
-/** The reference length the layout's car length scales (metres). */
+/** The reference length the layout's car length scales (metres): the engine's default carLength. */
 export const CAR_BASE_LENGTH = 4.5;
+/** The engine's car body width (vehicles.ts CAR_WIDTH, metres): no model is drawn wider. */
+export const CAR_BODY_WIDTH = 1.8;
 /** Part ids in aTag.y. */
-export const CarPart = { Static: 0, Headlight: 1, BrakeLight: 2, DivertedSign: 3, Wheel: 4 } as const;
+export const CarPart = { Static: 0, Headlight: 1, BrakeLight: 2, DivertedSign: 3, Wheel: 4, Indicator: 5 } as const;
 
 export const CAR_TYPES = ["hatchback", "sedan", "suv", "van"] as const;
 export type CarType = (typeof CAR_TYPES)[number];
@@ -229,5 +231,45 @@ export function buildCarGeometry(type: CarType = "sedan"): THREE.BufferGeometry 
   const roofH = carRoofHeight(type);
   box(0.95, 0.16, 0.42, 0, roofH + 0.09, -0.2, linear(0xf2f2f2), 0, CarPart.DivertedSign, 0.5);
   box(0.97, 0.06, 0.44, 0, roofH + 0.09, -0.2, linear(0x1e1e22), 0, CarPart.DivertedSign, 0.5);
-  return b.build();
+  // Indicators: amber lamps at the four corners, blinking while the car turns (shaders.ts).
+  for (const sx of [1, -1]) {
+    box(0.1, 0.07, 0.05, sx * hw * front.w * 0.9, front.belt - 0.06, L / 2 - 0.01, linear(0x8a5a10), 0, CarPart.Indicator, 0.2);
+    box(0.1, 0.07, 0.05, sx * hw * rear.w * 0.92, rear.belt - 0.07, -L / 2 + 0.01, linear(0x8a5a10), 0, CarPart.Indicator, 0.2);
+  }
+  return fitToBody(b.build());
+}
+
+/**
+ * Shrinks a car model (never stretches it) so that everything, bumpers, plates and mirrors
+ * included, fits inside the engine's car body: CAR_BASE_LENGTH long (the layout's car length scales
+ * it) and CAR_BODY_WIDTH wide. Then a car drawn at the engine's position never reaches into the
+ * car in front or the next lane (D-083 R8). The wheel pivots follow the length scale.
+ */
+export function fitToBody(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  g.computeBoundingBox();
+  const box = g.boundingBox as THREE.Box3;
+  const sx = Math.min(1, CAR_BODY_WIDTH / (box.max.x - box.min.x));
+  const sz = Math.min(1, CAR_BASE_LENGTH / (box.max.z - box.min.z));
+  // Centre along the car (the shapes are symmetric across it already).
+  const cz = (box.max.z + box.min.z) / 2;
+  if (sx === 1 && sz === 1 && Math.abs(cz) < 1e-6) return g;
+  const pos = g.getAttribute("position") as THREE.BufferAttribute;
+  const nrm = g.getAttribute("normal") as THREE.BufferAttribute;
+  const pivot = g.getAttribute("aPivot") as THREE.BufferAttribute | undefined;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) * sx, pos.getY(i), (pos.getZ(i) - cz) * sz);
+    // Normals transform with the inverse scale.
+    const nx = nrm.getX(i) / sx;
+    const ny = nrm.getY(i);
+    const nz = nrm.getZ(i) / sz;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nrm.setXYZ(i, nx / l, ny / l, nz / l);
+    if (pivot) pivot.setY(i, (pivot.getY(i) - cz) * sz);
+  }
+  pos.needsUpdate = true;
+  nrm.needsUpdate = true;
+  if (pivot) pivot.needsUpdate = true;
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
 }

@@ -12,6 +12,10 @@
  *   benches, bins, bollards and signposts, a stage in each destination, entrance arches and flags,
  *   food stands and toilets, stewards at the lanes (scenery/*.ts).
  *
+ * The flow look (theme.flow, D-083 R8) swaps the palette for the landing page's night scene: a near
+ * black ground with a faint 5 m grid, dark glass buildings with glowing cyan edges (scenery/edges.ts),
+ * glowing road markings and corridors lit by their queue pressure (map/lanes.ts).
+ *
  * Static geometry is merged into one mesh per material (map/geometry.ts Batcher); props of many
  * colours share one vertex-coloured material; repeated things are instanced. Placement is
  * deterministic (hashes of the venue's ids). Everything is built in code (no loaders, no fetches;
@@ -25,6 +29,7 @@ import { buildLanes } from "./map/lanes.ts";
 import { GRID_METRES, LAYER, matte, palette3D } from "./map/style.ts";
 import { buildVehicles } from "./map/vehicles.ts";
 import { buildObstacles } from "./scenery/buildings.ts";
+import { buildEdgeLines } from "./scenery/edges.ts";
 import { buildEvent, planEntrances, planStaff, planStages, planStands, type EventPlan } from "./scenery/event.ts";
 import { buildFurniture, planFurniture, type FurniturePlan } from "./scenery/furniture.ts";
 import { buildGround } from "./scenery/ground.ts";
@@ -84,7 +89,8 @@ export function planScenery(input: Parameters<BuildVenueScene>[0], site = new Si
 
 export const buildVenueScene: BuildVenueScene = (input) => {
   const { venue, lanes, vehicleLayout, theme } = input;
-  const pal = palette3D(theme.dark);
+  const flow = theme.flow === true;
+  const pal = palette3D(theme.dark, flow);
   const group = new THREE.Group();
   group.name = "venue";
   const batch = new Batcher();
@@ -99,7 +105,7 @@ export const buildVenueScene: BuildVenueScene = (input) => {
   for (const r of vehicleLayout?.roads ?? venue.roads ?? []) all.addAll(r.points);
   const allBox = all.value();
   const size = Math.max(allBox.maxX - allBox.minX, allBox.maxY - allBox.minY);
-  group.add(buildGround(allBox, Math.max(GROUND_MARGIN, size), LAYER.ground, bounds));
+  group.add(buildGround(allBox, Math.max(GROUND_MARGIN, size), LAYER.ground, bounds, flow));
 
   // ---- Walkable floors: paved slabs with a kerb; destinations on top in tinted paving.
   const paving = pavingTextures(GRID_METRES);
@@ -134,6 +140,10 @@ export const buildVenueScene: BuildVenueScene = (input) => {
 
   // ---- Obstacles: buildings, halls, walls, water, flat areas.
   const buildings = buildObstacles(venue.obstacles, site, pal, batch, props, glow, textures);
+  if (flow) {
+    const edges = buildEdgeLines(venue.obstacles);
+    if (edges) group.add(edges);
+  }
 
   // ---- Sources: a bus-stop shelter facing the venue, a ring on the floor.
   const sourceMat = matte(pal.source, 0, { roughness: 0.5 });

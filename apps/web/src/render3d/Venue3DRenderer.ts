@@ -7,6 +7,10 @@
  * image on the ground. The scene's content comes from the parts in contracts.ts:
  * venueScene.ts (the map), crowd.ts (people and cars), cameraRig.ts and lighting.ts. Frames are
  * drawn through post/pipeline.ts (ambient occlusion, bloom, tone mapping; adaptive quality).
+ *
+ * Two looks (look.ts, D-083 R8): "flow" (the default: night, the landing page's scene, with a glow
+ * on the ground under crowds by level of service, view/densityGlow.ts) and "daylight" (the sun
+ * follows the scenario's clock). `setLook` switches and rebuilds the venue's materials.
  */
 
 import * as THREE from "three";
@@ -24,10 +28,11 @@ import { buildCrowdLayer } from "./crowd.ts";
 import { buildLighting, type SkyLighting } from "./lighting.ts";
 import { PostPipeline, TONE_MAPPING } from "./post/pipeline.ts";
 import { buildVenueScene } from "./venueScene.ts";
+import { FLOW_NIGHT_MINUTES, type Look3D, storedLook3D } from "./look.ts";
+import { DensityGlow } from "./view/densityGlow.ts";
 
 const CLICK_SLOP_PX = 5;
 const MIN_PERSON_PX = 4;
-const WORLD_THEME: Theme3D = { dark: false };
 const MIN_CAR_PX = 10;
 /** Height of overlays above the ground, to avoid z-fighting (metres). */
 const OVERLAY_Y = 0.03;
@@ -43,6 +48,10 @@ export class Venue3DRenderer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly theme: Theme3D;
+  private look: Look3D;
+  private venueArgs: { venue: Venue; lanes: LaneLayout[]; vehicleLayout: VehicleLayout | null } | null = null;
+  private glow: DensityGlow | null = null;
+  private heatShown = false;
   private readonly rig: CameraRig;
   private readonly lighting: SkyLighting;
   /** Post-processing and the quality level (dev: `__bottleneck3d.post.setQuality("low", true)`). */
@@ -70,14 +79,16 @@ export class Venue3DRenderer {
   private pressStart: { x: number; y: number } | null = null;
   onLaneClick: ((laneId: number) => void) | null = null;
 
-  private constructor(host: HTMLElement, renderer: THREE.WebGLRenderer, dark: boolean) {
+  private constructor(host: HTMLElement, renderer: THREE.WebGLRenderer, dark: boolean, look: Look3D) {
     this.host = host;
     this.renderer = renderer;
     this.theme = { dark };
+    this.look = look;
     this.rig = buildCameraRig(renderer.domElement, () => this.markDirty());
     this.lighting = buildLighting(this.theme);
+    this.lighting.setFlow(look === "flow");
     // The world keeps its daylight colours in a dark page; only the sky and light follow the theme (and the clock).
-    this.crowd = buildCrowdLayer(WORLD_THEME);
+    this.crowd = buildCrowdLayer(this.worldTheme());
     this.crowd.group.position.y = FLOOR_Y;
     this.scene.add(this.lighting.group, this.crowd.group);
     this.post = new PostPipeline(renderer, this.scene, this.rig.camera);
@@ -89,7 +100,8 @@ export class Venue3DRenderer {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
   }
 
-  static async create(host: HTMLElement): Promise<Venue3DRenderer> {
+  /** `look`: the look to start with (default: the one remembered in this browser). */
+  static async create(host: HTMLElement, look: Look3D = storedLook3D()): Promise<Venue3DRenderer> {
     const canvas = document.createElement("canvas");
     canvas.className = "block h-full w-full touch-none select-none";
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
@@ -102,7 +114,7 @@ export class Venue3DRenderer {
     renderer.toneMapping = TONE_MAPPING;
     host.appendChild(canvas);
     const dark = DARK_THEME; // redesign 2 is dark only (D-082)
-    const r = new Venue3DRenderer(host, renderer, dark);
+    const r = new Venue3DRenderer(host, renderer, dark, look);
     r.setup();
     return r;
   }
@@ -122,19 +134,60 @@ export class Venue3DRenderer {
 
   setVenue(venue: Venue, lanes: LaneLayout[], vehicleLayout: VehicleLayout | null = null): void {
     if (import.meta.env.DEV) (window as unknown as { __bottleneck3d?: unknown }).__bottleneck3d = this;
+    this.venueArgs = { venue, lanes, vehicleLayout };
+    this.buildVenue(true);
+  }
+
+  /** The current look. */
+  get currentLook(): Look3D {
+    return this.look;
+  }
+
+  /** Switches between the flow (night) and daylight looks; the venue is rebuilt in the new materials, the camera stays. */
+  setLook(look: Look3D): void {
+    if (look === this.look) return;
+    this.look = look;
+    this.lighting.setFlow(look === "flow");
+    if (this.venueArgs) this.buildVenue(false);
+    this.updateTimeOfDay();
+    this.markDirty();
+  }
+
+  /** The world's colours: daylight colours in the dark page (only the sky and light follow the clock), or the flow look. */
+  private worldTheme(): Theme3D {
+    return { dark: false, flow: this.look === "flow" };
+  }
+
+  private buildVenue(fitCamera: boolean): void {
+    const args = this.venueArgs;
+    if (!args) return;
+    const { venue, lanes, vehicleLayout } = args;
     this.lanes = lanes;
     if (this.venueScene) {
       this.scene.remove(this.venueScene.group);
       this.venueScene.dispose();
     }
-    const vs = buildVenueScene({ venue, lanes, vehicleLayout, theme: WORLD_THEME });
+    const vs = buildVenueScene({ venue, lanes, vehicleLayout, theme: this.worldTheme() });
     this.venueScene = vs;
     this.scene.add(vs.group);
     vs.setLaneStates(this.laneStates);
     this.crowd.setCarLength(vehicleLayout?.carLength ?? 4.5);
     this.crowd.setLanes(lanes);
     this.lighting.attach(this.scene, vs.bounds);
-    this.rig.fit(vs.bounds);
+    if (fitCamera) this.rig.fit(vs.bounds);
+    if (this.glow) {
+      this.scene.remove(this.glow.mesh);
+      this.glow.dispose();
+      this.glow = null;
+    }
+    if (this.look === "flow") {
+      this.glow = new DensityGlow(vs.bounds);
+      this.glow.mesh.position.y = 0;
+      this.glow.mesh.visible = !this.heatShown;
+      this.scene.add(this.glow.mesh);
+      this.glow.update(this.snapshot, performance.now());
+      this.glow.flush(performance.now());
+    }
     this.updateTimeOfDay();
     this.markDirty();
   }
@@ -164,6 +217,7 @@ export class Venue3DRenderer {
 
   setSnapshot(snapshot: Snapshot | null): void {
     this.snapshot = snapshot;
+    this.glow?.update(snapshot, performance.now());
     this.updateTimeOfDay();
     this.markDirty();
   }
@@ -176,6 +230,9 @@ export class Venue3DRenderer {
 
   /** Density on the ground, as a coloured overlay. */
   setDensity(frame: DensityFrame | null): void {
+    // The density overlay replaces the flow look's ground glow while it is shown.
+    this.heatShown = frame !== null;
+    if (this.glow) this.glow.mesh.visible = !this.heatShown;
     if (!frame) {
       if (this.heat) this.heat.mesh.visible = false;
       this.markDirty();
@@ -290,6 +347,7 @@ export class Venue3DRenderer {
     c.removeEventListener("pointerdown", this.onPointerDown);
     c.removeEventListener("pointerup", this.onPointerUp);
     this.venueScene?.dispose();
+    this.glow?.dispose();
     this.crowd.dispose();
     this.lighting.dispose();
     this.post.dispose();
@@ -306,8 +364,10 @@ export class Venue3DRenderer {
 
   private updateTimeOfDay(): void {
     const t = this.snapshot?.time ?? 0;
-    this.lighting.setTimeOfDay((((this.referenceMinutes + t / 60) % 1440) + 1440) % 1440);
+    // Flow: always night. Daylight: the scenario's clock.
+    this.lighting.setTimeOfDay(this.look === "flow" ? FLOW_NIGHT_MINUTES : (((this.referenceMinutes + t / 60) % 1440) + 1440) % 1440);
     this.venueScene?.setNight(this.lighting.night);
+    this.crowd.setNight(this.lighting.night);
     this.renderer.toneMappingExposure = this.lighting.exposure;
     this.post.setNight(this.lighting.night);
   }
@@ -331,7 +391,10 @@ export class Venue3DRenderer {
     this.lastTickAt = now;
     const cameraMoving = this.rig.tick(realDt);
     const sceneMoving = this.venueScene?.tick(realDt) ?? false;
-    const animating = this.playing || cameraMoving || sceneMoving;
+    const glowHad = this.glow?.hasPending ?? false;
+    const glowWaiting = this.glow?.tick(performance.now()) ?? false;
+    if (glowHad && !glowWaiting) this.dirty = true;
+    const animating = this.playing || cameraMoving || sceneMoving || glowWaiting;
     if (!this.dirty && !animating) {
       this.lastFrameAt = 0;
       this.lastTickAt = 0;

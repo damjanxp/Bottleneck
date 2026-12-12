@@ -34,6 +34,8 @@ export const strings = {
       modeHint: { "3d": "3D view: drag to rotate, right-drag to pan, scroll to zoom", "2d": "Floor plan seen from above (lighter on slow devices)" } as Record<string, string>,
       presets: { overview: "Overview", top: "Top", worstQueue: "Worst queue" } as Record<string, string>,
       presetHint: { overview: "Angled view of the whole venue", top: "Straight down, like a floor plan", worstQueue: "Fly to the lane with the longest queue right now" } as Record<string, string>,
+      daylight: "Daylight",
+      daylightHint: "Daylight: the sun follows the event clock (off: the night view)",
     },
     stage: "Simulation map and playback",
     heatmapShort: "Density",
