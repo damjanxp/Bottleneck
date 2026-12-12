@@ -19,7 +19,8 @@ import { CarParkPanel } from "./CarParkPanel.tsx";
 import { Venue3DPreview } from "./Venue3DPreview.tsx";
 import { IconCheck, IconChevron, IconFit, IconLayers, InfoTip, QueueLoader } from "./icons.tsx";
 import { centroidOf } from "../editor/geometry.ts";
-import { btn, btnDanger, btnGhost, btnIcon, btnPrimary, btnSmall, chipBad, chipWarn, input, labelText, num, overlay, segment, segmentOn, segmented, select } from "./styles.ts";
+import { StoryChip } from "./kit.tsx";
+import { btn, btnDanger, btnGhost, btnIcon, btnPrimary, btnSmall, input, labelText, num, overlay, segment, segmentOn, segmented, select } from "./styles.ts";
 import { EditorIcon } from "./venueEditorIcons.tsx";
 import type { Server } from "./useServer.ts";
 
@@ -675,7 +676,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
       <span aria-hidden="true" className="hidden flex-1 truncate text-left 2xl:inline">
         {E.tool[t]}
       </span>
-      <kbd aria-hidden="true" className="hidden font-mono text-[10px] text-subtle 2xl:inline">
+      <kbd aria-hidden="true" className="hidden font-mono text-xs text-subtle 2xl:inline">
         {E.shortcut[t]}
       </kbd>
     </button>
@@ -700,12 +701,12 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
       <span className={`${num} w-10 text-fg`}>{shown}</span>
     </label>
   );
-  const railSection = "flex flex-col gap-2 border-b border-line px-3 py-3";
+  const railSection = "flex flex-col gap-2 border-b border-line/70 px-4 py-4";
 
   return (
     <div className="flex h-full flex-col lg:flex-row" onKeyDown={onKeyDown}>
       {/* Left: the tool palette (icons; names and shortcuts in tooltips, spelled out on wide screens). */}
-      <aside role="toolbar" aria-label={E.tools} aria-orientation="vertical" className="flex shrink-0 flex-row flex-wrap items-center gap-0.5 overflow-y-auto border-b border-line bg-surface p-1.5 scroll-thin lg:w-[52px] lg:flex-col lg:flex-nowrap lg:items-stretch lg:border-r lg:border-b-0 2xl:w-44">
+      <aside role="toolbar" aria-label={E.tools} aria-orientation="vertical" className="flex shrink-0 flex-row flex-wrap items-center gap-0.5 overflow-y-auto glass border-0 border-b border-line p-1.5 scroll-thin lg:w-[52px] lg:flex-col lg:flex-nowrap lg:items-stretch lg:border-r lg:border-b-0 2xl:w-44">
         {toolButton("select")}
         {divider("d1")}
         {(["area", "eraser"] as const).map(toolButton)}
@@ -956,14 +957,14 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 osmRef.current?.click();
               }}>
                 <span className="text-sm text-fg">{E.osmImport}</span>
-                <span className="text-[11px] text-subtle">.osm · {E.osmShort}</span>
+                <span className="text-xs text-subtle">.osm · {E.osmShort}</span>
               </button>
               <button type="button" className="flex flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-left hover:bg-accent-soft" title={E.importHint} onClick={(e) => {
                 e.currentTarget.closest("details")?.removeAttribute("open");
                 imageRef.current?.click();
               }}>
                 <span className="text-sm text-fg">{E.importImage}</span>
-                <span className="text-[11px] text-subtle">PNG · JPEG · {E.imageShort}</span>
+                <span className="text-xs text-subtle">PNG · JPEG · {E.imageShort}</span>
               </button>
             </div>
           </details>
@@ -1017,7 +1018,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
       </section>
 
       {/* Right: the venue and saving, checks, the selected element, detection, all elements. */}
-      <aside className="flex shrink-0 flex-col overflow-y-auto border-line bg-surface/60 scroll-thin lg:w-76 lg:border-l [&>*]:shrink-0">
+      <aside className="glass flex shrink-0 flex-col overflow-y-auto border-0 border-line scroll-thin lg:w-76 lg:border-l [&>*]:shrink-0">
         <section className={railSection} aria-labelledby="editor-venue">
           <h2 id="editor-venue" className="sr-only">
             {E.heading}
@@ -1075,7 +1076,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
             <h3 id="editor-problems" className="eyebrow">
               {E.problems}
             </h3>
-            {errorCount > 0 ? <span className={chipBad}>{E.toFix(errorCount)}</span> : warningCount > 0 ? <span className={chipWarn}>{E.warnings(warningCount)}</span> : null}
+            {errorCount > 0 ? <StoryChip tone="bad">{E.toFix(errorCount)}</StoryChip> : warningCount > 0 ? <StoryChip tone="warn">{E.warnings(warningCount)}</StoryChip> : null}
           </div>
           {problems === null ? (
             <QueueLoader label={E.checking} dots={5} />
@@ -1089,7 +1090,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
               {problems.map((p, k) => (
                 <li key={k}>
                   <button type="button" className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-muted hover:bg-raised hover:text-fg disabled:hover:bg-transparent" disabled={!p.elementId} onClick={() => focus(p.elementId)} title={p.message}>
-                    <span className={`grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold text-canvas ${p.severity === "error" ? "bg-bad" : "bg-warn"}`}>{k + 1}</span>
+                    <span className={`grid size-4 shrink-0 place-items-center rounded-full text-xs font-bold text-canvas ${p.severity === "error" ? "bg-bad" : "bg-warn"}`}>{k + 1}</span>
                     <span className="min-w-0 flex-1 truncate">{p.message}</span>
                   </button>
                 </li>
@@ -1223,7 +1224,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
               </div>
               <div role="group" aria-label={E.fixHeading} className={`${segmented} w-full`}>
                 {CLASSES.map((c) => (
-                  <button key={c} type="button" aria-pressed={fixClass === c} onClick={() => setFixClass(c)} className={`${segment} flex-1 px-1 text-[11px] ${fixClass === c ? segmentOn : ""}`}>
+                  <button key={c} type="button" aria-pressed={fixClass === c} onClick={() => setFixClass(c)} className={`${segment} flex-1 px-1 text-xs ${fixClass === c ? segmentOn : ""}`}>
                     {E.classes[c]}
                   </button>
                 ))}
@@ -1232,7 +1233,7 @@ export function VenueEditor({ venueId, server, onSaved }: { venueId: string; ser
                 {E.fixPaint}
               </button>
               {tool === "fix" && slider(E.brush, brush, `${brush} m`, 1, 30, 0.5, setBrush)}
-              <p className="flex items-center gap-1.5 text-[11px] text-muted">
+              <p className="flex items-center gap-1.5 text-xs text-muted">
                 <span className="inline-block size-3 rounded-sm" style={{ background: "rgb(217 70 239)" }} aria-hidden="true" />
                 {E.cleanedKey}
               </p>

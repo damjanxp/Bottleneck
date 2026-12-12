@@ -113,7 +113,7 @@ export function CompareView({ venueId, entries: libraryEntries, preset, onSave, 
     <div className="flex flex-col gap-4">
       {leadLine && (
         <section className="rounded-xl border border-ok/30 bg-ok-soft px-4 py-3" aria-label={strings.share.jobs.leadLineLabel} data-testid="gate-sweep-lead">
-          <p className="font-display text-base font-semibold">{leadLine.main}</p>
+          <p className="font-display text-lg font-semibold">{leadLine.main}</p>
           <p className="text-xs text-muted">{leadLine.detail}</p>
         </section>
       )}
@@ -151,7 +151,7 @@ export function CompareView({ venueId, entries: libraryEntries, preset, onSave, 
               )}
               {slots.length > 1 && (
                 <button type="button" className={btnIcon} aria-label={C.removeSlot(k + 1)} title={C.remove} onClick={() => setSlots((s) => s.filter((_, i) => i !== k))}>
-                  <span aria-hidden="true" className="text-base leading-none">×</span>
+                  <span aria-hidden="true" className="text-lg leading-none">×</span>
                 </button>
               )}
             </div>
@@ -322,7 +322,7 @@ function Results({ run }: { run: RunState }) {
               <p className={kpiLabel}>{labels.length > 1 ? C.versus(labels[0] ?? "") : C.verdictSingle(seedsPerEntry)}</p>
               {seedsPerEntry > 1 && <InfoTip text={`${C.batchNote(seedsPerEntry)}${run.paired && labels.length > 1 ? ` ${C.pairedNote}` : ""}`} />}
             </div>
-            <h2 className="mt-1 font-display text-xl font-semibold tracking-tight">{labels.length > 1 ? verdictLine(i) : (labels[0] ?? "")}</h2>
+            <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight">{labels.length > 1 ? verdictLine(i) : (labels[0] ?? "")}</h2>
             <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
               {tileRows.map((r) => (
                 <Tile key={r.measure.key} measure={r.measure.key} label={r.measure.label} cell={r.cells[i] ?? "–"} diff={r.differences[i]} />

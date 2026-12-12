@@ -119,7 +119,7 @@ function PublishPanel({ server, venueId, library }: { server: Server; venueId: s
   return (
     <section className={card} aria-labelledby="publish-heading">
       <div className="flex items-center gap-2">
-        <h2 id="publish-heading" className={`${cardTitle} text-base`}>
+        <h2 id="publish-heading" className={`${cardTitle} text-lg`}>
           {S.publish.heading(venueTitle(venueId))}
         </h2>
         <InfoTip text={S.publish.introMore} />
@@ -241,7 +241,7 @@ function SharedVenuePanel({ server, jobs, library, onOpenScenario }: { server: S
       <section className={card} aria-labelledby="shared-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 id="shared-heading" className={`${cardTitle} text-base`}>
+            <h2 id="shared-heading" className={`${cardTitle} text-lg`}>
               {S.venue.heading(v.name)}
             </h2>
             <span className={canEdit ? chipOk : chipAccent} data-testid="access-level">
@@ -253,7 +253,7 @@ function SharedVenuePanel({ server, jobs, library, onOpenScenario }: { server: S
             {parts.map((p) => (
               <button key={p.id} type="button" className={`${segment} ${part === p.id ? segmentOn : ""}`} aria-pressed={part === p.id} onClick={() => setPart(p.id)}>
                 {p.label}
-                {p.count !== undefined && <span className="ml-1 font-mono text-[10px] opacity-70">{p.count}</span>}
+                {p.count !== undefined && <span className="ml-1 font-mono text-xs opacity-70">{p.count}</span>}
               </button>
             ))}
           </div>

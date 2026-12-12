@@ -6,7 +6,7 @@ import { venueById } from "../library/catalog.ts";
 import { formatPercent, formatWallClock } from "../sim/format.ts";
 import { strings } from "../strings.ts";
 import { IconChevron, InfoTip, QueueLoader } from "./icons.tsx";
-import { btn, cardTitle, details, detailsSummary, panel, select, th } from "./styles.ts";
+import { btn, card, cardTitle, details, detailsSummary, select, th } from "./styles.ts";
 
 const G = strings.compare.gate;
 
@@ -88,9 +88,9 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
   const lateShare = shown[0]?.late ?? 0;
 
   return (
-    <section className={panel} aria-labelledby="gate-opening-heading" data-testid="gate-opening">
+    <section className={card} aria-labelledby="gate-opening-heading" data-testid="gate-opening">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 id="gate-opening-heading" className={`${cardTitle} flex items-center gap-1.5 text-base`}>
+        <h2 id="gate-opening-heading" className={`${cardTitle} flex items-center gap-1.5 text-lg`}>
           {G.heading}
           <InfoTip text={G.intro} />
         </h2>
@@ -130,7 +130,7 @@ export function GateOpeningCard({ entries }: { entries: readonly CompareEntry[] 
               }
               const clock = formatWallClock(s.timeline.referenceClock, (s.timeline.eventStart as number) - latest * 60);
               return (
-                <li key={entry.key} className="rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 font-display text-[15px] font-semibold" data-testid="gate-answer">
+                <li key={entry.key} className="rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 font-display text-lg font-semibold" data-testid="gate-answer">
                   {G.answer(entry.label, formatMinutes(latest), clock)}
                 </li>
               );

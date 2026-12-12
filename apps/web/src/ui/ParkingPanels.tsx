@@ -91,7 +91,7 @@ export function ParkingHeadlineCard({ h, names, clock, hero = false }: { h: Park
   const empty = t.status === "empty" && t.seconds !== null ? formatDuration(t.seconds) : t.status === "notYet" ? H.notYet : t.status === "notEmpty" ? H.notEmpty : H.noDepartures;
   const when = (at: number) => formatRelativeClock(at, clock.anchor, clock.fixedStart);
   const tile = "flex min-w-0 flex-col gap-1.5";
-  const sub = "truncate text-[11px] text-muted";
+  const sub = "truncate text-xs text-muted";
   return (
     <section className={hero ? `${panel} p-4` : card} aria-labelledby="parking-headline-heading">
       <h2 id="parking-headline-heading" className="sr-only">
@@ -136,7 +136,7 @@ export function ParkingHeadlineCard({ h, names, clock, hero = false }: { h: Park
                 <span className={num}>{formatCount(h.longestEntryQueue.cars)}</span> {H.cars}
               </span>
             </dd>
-            <dd className={h.entryReachedPublicRoad ? "text-[11px] font-semibold text-p4" : sub}>
+            <dd className={h.entryReachedPublicRoad ? "text-xs font-semibold text-p4" : sub}>
               {h.entryReachedPublicRoad ? `▲ ${names(h.entryReachedPublicRoad.barrierId)}: ${H.reachedPublicRoad} ${when(h.entryReachedPublicRoad.at)}` : H.stayedOnSite}
             </dd>
           </div>
@@ -154,9 +154,9 @@ export function LotTable({ rows, onClose, closeDisabled, onCharts, chartsFor }: 
         {rows.map((r) => (
           <li key={r.lotId} className="border-t border-line/60 py-2 first:border-t-0 first:pt-0" data-lot={r.lotId}>
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.name}</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.name}</span>
               {r.closed && <span className={chipBad}>✕ {T.closed}</span>}
-              <span className={`${num} text-[13px]`} data-lot-used={r.occupied}>
+              <span className={`${num} text-sm`} data-lot-used={r.occupied}>
                 {formatCount(r.occupied)}
                 <span className="text-subtle"> / {formatCount(r.stalls)}</span>
               </span>
@@ -166,7 +166,7 @@ export function LotTable({ rows, onClose, closeDisabled, onCharts, chartsFor }: 
               <span className={`${num} w-9 text-right text-xs ${pressureText[pressureLevel(r.share)]}`}>{formatPercent(r.share)}</span>
             </div>
             <div className="mt-1.5 flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[11px] text-muted">
+              <span className="min-w-0 flex-1 truncate text-xs text-muted">
                 <span className={num}>{formatCount(r.free)}</span> {T.free}
                 {r.maxOccupancy !== null && (
                   <>
@@ -205,16 +205,16 @@ export function BarrierTable({ rows, clock, onCharts, chartsFor }: { rows: Barri
           return (
             <li key={r.barrierId} className="border-t border-line/60 py-2 first:border-t-0 first:pt-0" data-barrier={r.barrierId}>
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{r.name}</span>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.name}</span>
                 <span className={`${chip} px-1.5 py-0`}>{r.kind === "entry" ? T.entry : T.exit}</span>
                 <span className="text-xs text-muted" title={T.waiting}>
-                  <span className={`${num} text-[13px] text-fg`} data-barrier-waiting={r.waiting}>
+                  <span className={`${num} text-sm text-fg`} data-barrier-waiting={r.waiting}>
                     {formatCount(r.waiting)}
                   </span>{" "}
                   {T.cars}
                 </span>
               </div>
-              <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
+              <div className="mt-1 flex items-center gap-2 text-xs text-muted">
                 <span className="min-w-0 flex-1 truncate">
                   <span className={num}>
                     {r.busyLanes}/{r.laneCount}

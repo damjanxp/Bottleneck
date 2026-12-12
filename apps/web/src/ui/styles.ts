@@ -8,7 +8,7 @@
 import type { CSSProperties } from "react";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
-const base = `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[color,background-color,border-color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-40 ${focus}`;
+const base = `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-[color,background-color,border-color,box-shadow] duration-150 disabled:pointer-events-none disabled:opacity-40 ${focus}`;
 
 /** Secondary button: quiet, hairline border, lights up on hover. */
 export const btn = `${base} h-8 border border-line bg-raised/60 px-3 text-sm text-fg hover:border-accent/50 hover:bg-raised hover:text-fg`;
@@ -48,11 +48,11 @@ export const select = input;
 export const labelText = "flex flex-col gap-1 text-xs font-medium text-muted";
 
 /** Small rounded label: status, phase, counts. */
-export const chip = "inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 text-[11px] font-medium text-muted";
-export const chipAccent = "inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent";
-export const chipOk = "inline-flex items-center gap-1 rounded-full border border-ok/30 bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok";
-export const chipWarn = "inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn";
-export const chipBad = "inline-flex items-center gap-1 rounded-full border border-bad/30 bg-bad-soft px-2 py-0.5 text-[11px] font-medium text-bad";
+export const chip = "inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-medium text-muted";
+export const chipAccent = "inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent";
+export const chipOk = "inline-flex items-center gap-1 rounded-full border border-ok/30 bg-ok-soft px-2 py-0.5 text-xs font-medium text-ok";
+export const chipWarn = "inline-flex items-center gap-1 rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn";
+export const chipBad = "inline-flex items-center gap-1 rounded-full border border-bad/30 bg-bad-soft px-2 py-0.5 text-xs font-medium text-bad";
 
 /** Segmented control (2–4 options, e.g. 3D/2D): wrap buttons in `segmented`, give each `segment`, the chosen one also `segmentOn`. */
 export const segmented = "inline-flex items-center gap-0.5 rounded-lg border border-line bg-sunken p-0.5";
@@ -71,7 +71,7 @@ export const overlay = "rounded-xl border border-line bg-surface/95 shadow-lg sh
 
 /** A page section (everything except the simulation's full-screen map). */
 export const page = "mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-6";
-export const pageTitle = "font-display text-xl font-semibold tracking-tight text-fg";
+export const pageTitle = "font-display text-2xl font-semibold tracking-tight text-fg";
 /** One sentence under a page title, at most. */
 export const pageIntro = "mt-1 max-w-2xl text-sm leading-relaxed text-muted";
 
@@ -87,7 +87,7 @@ export const noticeOk = `${notice} border-ok/30 bg-ok-soft text-fg`;
 
 /** Tables. */
 export const table = "w-full text-sm tabular";
-export const th = "py-1.5 pr-2 text-left font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-subtle";
+export const th = "py-1.5 pr-2 text-left font-mono text-xs font-medium uppercase tracking-[0.12em] text-subtle";
 export const td = "border-t border-line/70 py-1.5 pr-2";
 
 /** Better/worse marking: colour plus a symbol and a word, never colour alone. */

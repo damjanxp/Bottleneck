@@ -394,7 +394,7 @@ export function JobResultView({ job, venue }: { job: JobResponse; venue: SharedV
     return (
       <div className="mt-2" data-testid="lane-sweep-result">
         <TrustedNote job={job} />
-        <p className="mt-2 font-display text-base font-semibold">{s.main}</p>
+        <p className="mt-2 font-display text-lg font-semibold">{s.main}</p>
         <p className="text-xs text-muted">{s.byMean}</p>
         <p className="text-xs text-muted">{s.byCi}</p>
         <Suspense fallback={null}>
@@ -430,7 +430,7 @@ export function JobResultView({ job, venue }: { job: JobResponse; venue: SharedV
   return (
     <div className="mt-2" data-testid="gate-sweep-result">
       <TrustedNote job={job} />
-      <p className="mt-2 font-display text-base font-semibold">{h.main}</p>
+      <p className="mt-2 font-display text-lg font-semibold">{h.main}</p>
       <p className="text-xs text-muted">{h.byMean}</p>
       <p className="text-xs text-muted">{h.byCi}</p>
       <table className="mt-2 w-full text-left text-sm">

@@ -74,7 +74,7 @@ function SelfCheckChip() {
         ? `${s.heading}: ${s.failed}: ${state.message}`
         : `${s.heading}: ${state.result.matches ? s.match : s.mismatch} · ${state.result.hash.slice(0, 16)} · ${state.result.durationMs.toFixed(0)} ms · engine ${state.result.engineVersion}`;
   return (
-    <span role="status" aria-label={full} title={full} className="hidden items-center gap-1.5 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[10.5px] text-muted md:inline-flex">
+    <span role="status" aria-label={full} title={full} className="hidden items-center gap-1.5 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-xs text-muted md:inline-flex">
       <span aria-hidden="true" className={`size-1.5 rounded-full ${tone}`} />
       <span aria-hidden="true">{short}</span>
     </span>
@@ -372,7 +372,7 @@ export function App() {
 
   /** A non-simulation section: scrolls on its own, in a centred page. */
   const pageWrap = (t: Tab, child: ReactNode) => (
-    <div hidden={tab !== t} className="bg-grid h-full overflow-y-auto scroll-thin">
+    <div hidden={tab !== t} className="section-fade bg-grid h-full overflow-y-auto scroll-thin">
       <div className={page}>{child}</div>
     </div>
   );
@@ -388,7 +388,7 @@ export function App() {
     <div className="flex h-full flex-col">
       {/* App shell (redesign 2): one slim bar with the brand, the sections, what is open, and status. */}
       <header className="hairline relative z-20 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface/90 px-3 py-1.5 sm:px-4">
-        <h1 className="font-display text-[15px] leading-none font-semibold tracking-tight">
+        <h1 className="font-display text-lg leading-none font-semibold tracking-tight">
           <button type="button" className="-mx-1 flex items-center gap-2 rounded-md px-1 py-1 hover:text-accent" onClick={showLanding} title={`${strings.taglineShort} · ${strings.shell.home}`} aria-label={strings.shell.home}>
             <IconLogo />
             <span aria-hidden="true">{strings.appName}</span>
@@ -458,7 +458,7 @@ export function App() {
 
         <main className="relative min-h-0 flex-1">
           {/* Every visited section stays mounted (hidden when not shown), so its state survives switching. */}
-          <div hidden={tab !== "simulate"} className="h-full">
+          <div hidden={tab !== "simulate"} className="section-fade h-full">
             {venue && choice && (
               <SimulationView
                 venue={venue}
@@ -493,7 +493,7 @@ export function App() {
               )}
             {visited.has("scanLogs") && pageWrap("scanLogs", <ScanLogView venueId={example?.id ?? venueId} entries={library.entries} onApply={(s) => editDraft(s, true)} />)}
             {visited.has("editor") && (
-              <div hidden={tab !== "editor"} className="h-full">
+              <div hidden={tab !== "editor"} className="section-fade h-full">
                 <VenueEditor key={example?.id ?? venueId} venueId={example?.id ?? venueId} server={server} onSaved={(id) => setVenueId(id)} />
               </div>
             )}
