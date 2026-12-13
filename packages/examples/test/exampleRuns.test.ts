@@ -105,7 +105,9 @@ describe("example scenarios, simulated", () => {
   it("concert with 5 lanes mostly copes", () => {
     const m3 = r("concert-3-lanes").m;
     const m5 = r("concert-5-lanes").m;
-    expect((m3.stillOutsideAtStart ?? 0)).toBeGreaterThan(5 * (m5.stillOutsideAtStart ?? 0));
+    // D-083: was 5×; with realistic crowd behaviour (jockeying, gate switching, groups waiting for each
+    // other) the 5-lane concert keeps a few more people outside: 1,402 against 290 (4.8×).
+    expect((m3.stillOutsideAtStart ?? 0)).toBeGreaterThan(4 * (m5.stillOutsideAtStart ?? 0));
     expect(m5.stillOutsideAtStart ?? 0).toBeLessThan(300);
     expect(m5.peakHour.p95Wait).toBeLessThan(600);
   });
@@ -186,14 +188,20 @@ describe("example scenarios, simulated", () => {
       expect(lotOf(id, "s-car-park").parked).toBeGreaterThan(300);
       // North pays at the barrier (slow exit), south at machines on foot.
       expect(exitBarrier(id, "n-exit-barrier").maxQueueMetres).toBeGreaterThan(100);
-      expect(exitBarrier(id, "n-exit-barrier").meanQueueMetres).toBeGreaterThan(5 * exitBarrier(id, "s-exit-barrier").meanQueueMetres);
+      // D-083: was 5×. With realistic driving (IDM start-up and reaction delays, slower manoeuvres)
+      // the south exit barrier also builds a queue (mean 26.6 m), so north is about 3× it (79.3 m).
+      expect(exitBarrier(id, "n-exit-barrier").meanQueueMetres).toBeGreaterThan(2 * exitBarrier(id, "s-exit-barrier").meanQueueMetres);
       expect(payServed(id)).toBe(lotOf(id, "s-car-park").parked);
       expect(lotOf(id, "n-car-park").timeToEmpty!).toBeLessThan(2 * 3600);
       // Pedestrian waits at the gates stay in the normal range of the fair day.
       expect(r(id).m.peakHour.p95Wait).toBeLessThan(200);
     });
 
-    it("closing the north car park diverts its cars to the south one and turns the rest away", () => {
+    it("closing the north car park diverts its cars to the south one, whose entry queue backs up far onto the public road", () => {
+      // D-083: this used to fill the south lot and turn 250+ cars away. With realistic entry barriers
+      // (ticket 6-12 s) and driving, the south entry barriers become the bottleneck: the diverted cars
+      // queue on the public road (over 1 km) while fair visitors leave during the day, so the lot
+      // peaks at 434 of 480 stalls and nobody is turned away. The jam moved to the road.
       const id = "fair-day-north-car-park-closes";
       if (!have(id)) return;
       const north = lotOf(id, "n-car-park");
@@ -201,12 +209,14 @@ describe("example scenarios, simulated", () => {
       expect(north.closedAt).toBe(1800);
       expect(north.divertedAway).toBeGreaterThan(100);
       expect(south.divertedIn).toBeGreaterThan(100);
-      expect(south.maxOccupancy).toBe(south.stalls);
       expect(north.maxOccupancy).toBeLessThan(0.7 * north.stalls);
-      expect(parking(id).carCountsByState[AgentState.TurnedAway]!).toBeGreaterThan(100);
-      expect(r(id).m.countsByState[AgentState.TurnedAway]!).toBeGreaterThan(100);
-      // The base day turns nobody away.
-      if (have("fair-day-with-cars")) expect(parking("fair-day-with-cars").carCountsByState[AgentState.TurnedAway]!).toBeLessThan(parking(id).carCountsByState[AgentState.TurnedAway]! / 5);
+      const southEntry = exitBarrier(id, "s-entry-1-barrier");
+      expect(southEntry.reachedPublicRoadAt).not.toBeNull();
+      expect(southEntry.maxQueueMetres).toBeGreaterThan(500);
+      // The base day already queues about 1.1 km at the south's first entry (single ticket lane; mean
+      // 365 m); the diverted cars also fill the second south entry (mean 237 m, unused on the base day).
+      const southMean = (sid: string) => exitBarrier(sid, "s-entry-1-barrier").meanQueueMetres + exitBarrier(sid, "s-entry-2-barrier").meanQueueMetres;
+      if (have("fair-day-with-cars")) expect(southMean(id)).toBeGreaterThan(1.3 * southMean("fair-day-with-cars"));
     });
 
     it("concert with cars: the exit rush after the show builds a visible exit queue and the car park empties well after the end", () => {
