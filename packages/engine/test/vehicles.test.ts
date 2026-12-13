@@ -131,14 +131,15 @@ describe("departures", () => {
     expect(m.drained).toBe(true);
     const T = lot(m).timeToEmpty!;
     // Walking and driving before the first car reaches the barrier (assumed speeds, fixture geometry):
-    // hall → walking exit (≈ 37 m) and on to a stall (≈ 12 m) at 1.3 m/s, boarding delay, pulling out,
-    // ≈ 18 m of aisle at 8 km/h and 20 m of exit road at 25 km/h. Driving also includes each next car
+    // hall → walking exit (≈ 37 m) and on to a stall (≈ 12 m) at 1.3 m/s, boarding delay, pulling out
+    // (median about 7 s), ≈ 18 m of aisle and 20 m of exit road at 25 km/h. Driving also includes each next car
     // moving up to the stop line once the previous one has gone: one car spacing (carLength + carGap)
     // at 25 km/h, noticed at the end of a 0.25 s tick.
-    const lag = (37 + 12) / 1.3 + VEHICLE_DEFAULTS.carBoardDelay + VEHICLE_DEFAULTS.parkManoeuvre + 18 / (8 / 3.6) + 20 / (25 / 3.6);
-    // With the Intelligent Driver Model (D-083 R5) the next car starts from standing: about half the
-    // spacing accelerating and half braking at about 1.1 m/s².
-    const moveUp = 2 * Math.sqrt((VEHICLE_DEFAULTS.carLength + VEHICLE_DEFAULTS.carGap) / 1.1) + 0.25;
+    const lag = (37 + 12) / 1.3 + VEHICLE_DEFAULTS.carBoardDelay + 7 + 18 / (VEHICLE_DEFAULTS.aisleSpeed / 3.6) + 20 / (25 / 3.6);
+    // With the Intelligent Driver Model (D-083 R5) the next car starts from standing after its
+    // driver's reaction time (about 1.1 s, from when the car ahead moves off): about half the
+    // spacing accelerating and half braking at about 1.6 m/s².
+    const moveUp = 1.1 + 2 * Math.sqrt((VEHICLE_DEFAULTS.carLength + VEHICLE_DEFAULTS.carGap) / 1.6) + 0.25;
     const expected = N * s + (N - 1) * moveUp + lag;
     console.log(`time to empty: ${T.toFixed(1)} s; N·s = ${N * s} s; N·s + walking and driving ≈ ${expected.toFixed(1)} s`);
     expect(T).toBeGreaterThanOrEqual(N * s);

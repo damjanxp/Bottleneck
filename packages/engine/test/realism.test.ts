@@ -288,7 +288,8 @@ describe("cars (D-083 R5)", () => {
       }
     }
     expect(run.drained).toBe(true);
-    expect(maxAcc).toBeLessThanOrEqual(1.4 + 1e-9);
+    // The most eager driver style accelerates at 2 m/s² (IDM_A_MAX, raised from 1.4 for measured queue move-up times).
+    expect(maxAcc).toBeLessThanOrEqual(2 + 1e-9);
     expect(braking).toBeGreaterThan(0);
     expect(moving).toBeGreaterThan(1000);
   }, 120_000);

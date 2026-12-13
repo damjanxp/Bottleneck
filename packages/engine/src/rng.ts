@@ -108,6 +108,8 @@ export const RandomStream = {
   ParkingSearch: 30,
   /** Drop-off cars: whether a car drops off, and how long it stops. */
   DropOff: 31,
+  /** Whether a driver queueing in an aisle leaves a gap for people to walk through. */
+  DriverCourtesy: 32,
 } as const;
 export type RandomStream = (typeof RandomStream)[keyof typeof RandomStream];
 

@@ -113,16 +113,18 @@ describe("stalls fill patchily, as drivers of different personas search", () => 
     expect(rho).toBeLessThan(0.8);
   });
 
-  it("takes the drivers who hold out for a good stall longer to find one as the lot fills", () => {
-    // Search time: entry barrier to parked. First-free drivers take whatever they pass, and above
-    // 85% occupancy so does everyone but the near-the-door drivers; closest seekers and near-the-door
-    // drivers loop for longer.
-    const w = run.debug.vehicles!;
-    const picky = (p: { car: number }) => w.persona[p.car] === DriverPersona.Closest || w.persona[p.car] === DriverPersona.NearDoor;
-    const times = m.parked.filter(picky).map((p) => p.search);
+  it("takes longer to find a stall as the lot fills, when cars come one at a time", () => {
+    // Drivers only see which stalls are free near them, so in a fuller lot they find their stall
+    // taken more often and cruise. (In the example most cars arrive together and early searches are
+    // also slowed by the others' traffic; here cars come one at a time over four hours.)
+    const [venue, scenario] = carPark();
+    const steady = { ...scenario, timeline: { ...scenario.timeline, gatesOpen: -14400 }, arrivals: { preset: "custom" as const, points: [{ t: -14000, weight: 1 }, { t: 0, weight: 1 }] } };
+    const lone = createRun(venue, steady);
+    const lm = measureCars(lone);
+    const times = lm.searchTimes[0]!;
     const half = times.length >> 1;
-    expect(mean(times.slice(half))).toBeGreaterThan(1.1 * mean(times.slice(0, half)));
-  });
+    expect(mean(times.slice(half))).toBeGreaterThan(1.3 * mean(times.slice(0, half)));
+  }, 120_000);
 
   it("parks near-the-door drivers measurably closer to the walking exit than the rest", () => {
     const by = walkByPersona(run, m);
