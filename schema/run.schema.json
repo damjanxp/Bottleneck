@@ -1041,6 +1041,19 @@
           "type": "number",
           "minimum": 0
         },
+        "driverPersonas": {
+          "description": "Driver persona shares used for the stall search (defaults, assumed, merged with the scenario's driverPersonas). Cars carrying an older person, someone of reduced mobility, a wheelchair user or a child are nearDoor regardless.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["firstFree", "closest", "rowPicker", "easyParker", "nearDoor"],
+          "properties": {
+            "firstFree": { "type": "number", "minimum": 0 },
+            "closest": { "type": "number", "minimum": 0 },
+            "rowPicker": { "type": "number", "minimum": 0 },
+            "easyParker": { "type": "number", "minimum": 0 },
+            "nearDoor": { "type": "number", "minimum": 0 }
+          }
+        },
         "barriers": {
           "type": "array",
           "items": {

@@ -69,6 +69,7 @@
  */
 
 import type { BarrierServiceType, Distribution, OverflowRule, PaymentMode, Scenario, StallChoice, Venue } from "@bottleneck/schema";
+import { PersonKind } from "./activity.ts";
 import { AgentState as AgentStateEnum, AGENT_STATE_COUNT } from "./agents.ts";
 import { sampleCategorical } from "./distributions.ts";
 import { toLocal, type LocalFrame } from "./geometry.ts";
@@ -121,16 +122,20 @@ export const VEHICLE_DEFAULTS = {
   misreadRate: 0.05,
   misreadFallback: uniformDist(15, 30),
   /**
-   * How drivers look for a stall (D-083 R5, all assumed): shares of drivers who take the first
-   * acceptable free stall they pass (firstFree), who cruise towards the best stalls and take the best
-   * free one there (cruise), and who pick a stall on a whim among the better half of the free ones
-   * (random). A first-free driver accepts a stall within its own pickiness, the best 30 to 100% of
-   * the free stalls; above `anyAbove` occupancy every driver takes the first free stall it passes.
+   * Driver personas looking for a stall (D-083 R5). The kinds follow the parking-search literature
+   * (Polak & Axhausen 1990; Krapivsky & Redner's meek and prudent drivers; row choice vs cruising,
+   * INFORMS 1998; walking distance weighs more for older and less mobile people), but no study gives
+   * shares: these are ASSUMED. Relative shares among drivers with nobody aboard who needs a short
+   * walk: firstFree (meek: the first acceptable free stall passed on the way in), closest (prudent:
+   * heads for the best free stall, loops if it was taken), rowPicker (picks an aisle, weighted towards
+   * the best side, and takes its best free stall), easyParker (open stalls with free neighbours,
+   * quick to the exit; a longer walk is fine) and nearDoor. A car carrying an older person, someone of
+   * reduced mobility, a wheelchair user or a child is always nearDoor: the scenario's demographics
+   * shift the mix. Above `searchAnyAbove` occupancy everyone but nearDoor drivers takes the first free
+   * stall they pass.
    */
-  stallSearch: { firstFree: 0.45, cruise: 0.35, random: 0.2 },
+  driverPersonas: { firstFree: 0.35, closest: 0.25, rowPicker: 0.2, easyParker: 0.1, nearDoor: 0.1 },
   searchAnyAbove: 0.85,
-  /** Whim drivers choose among this best share of the free stalls. */
-  searchWhimShare: 0.5,
 } as const;
 
 /** Barrier and payment service times (spec section 5; the payment splits follow review E5). */
@@ -217,8 +222,16 @@ const SWEEP_SAMPLES = [0.2, 0.4, 0.6, 0.8, 1] as const;
  */
 const JUNCTION_MARGIN = 1;
 const RELEASE_MARGIN = 1;
-/** Driver types searching for a stall (D-083 R5, stream ParkingSearch). */
-export const StallSearcher = { FirstFree: 0, Cruiser: 1, Whim: 2 } as const;
+/** Driver personas searching for a stall (D-083 R5, stream ParkingSearch; see VEHICLE_DEFAULTS.driverPersonas). */
+export const DriverPersona = { FirstFree: 0, Closest: 1, RowPicker: 2, EasyParker: 3, NearDoor: 4 } as const;
+/** Easy parkers: seconds of extra drive they accept per taken neighbouring stall (assumed). */
+const EASY_NEIGHBOUR = 6;
+/** Stalls whose centres are closer than this are neighbours (m). */
+const NEIGHBOUR_DIST = 3.5;
+/** A driver kept from turning into its stall for this long (s) looks for another one. */
+const STALL_GIVE_UP = 20;
+/** Near-the-door drivers keep looking for a stall near the door through this many choices. */
+const SEARCH_DESPERATE_NEAR = 6;
 /** A driver sees free stalls this far ahead along its aisle (m). */
 const SEARCH_LOOK = 12;
 /** After this many stall choices that someone else took first, a driver takes any free stall it passes. */
@@ -292,6 +305,15 @@ export interface LotModel {
    * (stallChoice nearestWalkingExit) or the driving time from the nearest entry barrier (nearestEntry).
    */
   readonly stallCost: Float64Array;
+  /** Distance from each stall to the walking exit (m): what near-the-door drivers minimise. */
+  readonly walkDist: Float64Array;
+  /** Driving time from each stall to the nearest exit barrier (s, 0 if the lot has none). */
+  readonly exitTime: Float64Array;
+  /** Aisle (row) of each stall: its undirected access edge. */
+  readonly row: Int32Array;
+  /** Neighbouring stalls on either side, −1 if none. */
+  readonly nbrA: Int32Array;
+  readonly nbrB: Int32Array;
 }
 
 export interface VehicleSettings {
@@ -321,6 +343,8 @@ export interface CarSpec {
   readonly size: Uint8Array;
   /** Engine time the car reaches its source. */
   readonly arrival: Float64Array;
+  /** PersonKind of each person (indexed like the people, see run.ts); omitted: all adults. */
+  readonly kind?: Uint8Array;
 }
 
 /** What the world tells the pedestrian run. */
@@ -371,6 +395,8 @@ export const CAR_ARRAYS = [
   "token",
   "goal",
   "picks",
+  "row",
+  "blockedSince",
   "manX",
   "manY",
   "manHx",
@@ -426,6 +452,10 @@ class CarStore {
   readonly goal: Int32Array;
   /** Stall choices so far (draw index for ParkingSearch). */
   readonly picks: Uint8Array;
+  /** The aisle a row picker chose, −1 if none yet. */
+  readonly row: Int32Array;
+  /** Since when the car has waited at its stall to turn in (NaN if it is not waiting). */
+  readonly blockedSince: Float64Array;
   /** Lane end of the current stall manoeuvre: centre and heading where it leaves or joins the aisle lane. */
   readonly manX: Float64Array;
   readonly manY: Float64Array;
@@ -469,6 +499,8 @@ class CarStore {
     this.token = new Uint8Array(n);
     this.goal = new Int32Array(n).fill(-1);
     this.picks = new Uint8Array(n);
+    this.row = new Int32Array(n).fill(-1);
+    this.blockedSince = new Float64Array(n).fill(NaN);
     this.manX = new Float64Array(n);
     this.manY = new Float64Array(n);
     this.manHx = new Float64Array(n);
@@ -584,8 +616,10 @@ export class VehicleWorld {
   /** Per car, fixed: IDM desired time headway (s) and maximum acceleration (m/s²). */
   private readonly headway: Float64Array;
   private readonly maxAccel: Float64Array;
-  /** Per car, fixed: how the driver looks for a stall (StallSearcher) and, for first-free drivers, the share of the free stalls it accepts. */
-  readonly searcher: Uint8Array;
+  /** Per car, fixed: how the driver looks for a stall (DriverPersona) and, for first-free drivers, the share of the free stalls it accepts. */
+  readonly persona: Uint8Array;
+  /** The persona shares used (defaults merged with the scenario's driverPersonas). */
+  readonly personaShares: { firstFree: number; closest: number; rowPicker: number; easyParker: number; nearDoor: number };
   private readonly pickiness: Float64Array;
   readonly network: RoadNetwork;
   readonly groups: BarrierGroup[] = [];
@@ -614,6 +648,12 @@ export class VehicleWorld {
   private readonly edgeCrossings: number[][] = [];
   /** Per edge, this tick: offsets where a car manoeuvring from the twin edge stands across the aisle. */
   private readonly manoeuvreBlocks: number[][] = [];
+  /** Cars turning into or out of a stall this tick (lane-list order). */
+  private readonly manoeuvring: number[] = [];
+  /** Per node: its out edges, and those after an out edge shorter than NEAR_JUNCTION (in id order). */
+  private readonly outsNear: number[][];
+  /** Quickest paths over the lots' aisles only (cars looking for a stall). */
+  private readonly inside: { time: Float64Array; first: Int32Array };
   /** Per node: 1 if cars must hold it to drive through (more than one way in or out), D-083 R5. */
   private readonly controlled: Uint8Array;
   /** Per edge: how far before its end node a car stops until it holds that node (0 if not controlled). */
@@ -668,6 +708,8 @@ export class VehicleWorld {
   /** Per barrier group, this tick's held cars: driving distance to the stop line, and 1 if on a public road. */
   private readonly heldDist: number[][];
   private readonly heldPublic: number[][];
+  /** Extra gap a queued car may leave in front of it: waiting at a junction's stop line (D-083 R5). */
+  private readonly heldSlack: number[][];
 
   constructor(venue: Venue, scenario: Scenario, frame: LocalFrame, spec: CarSpec, settings: VehicleSettings) {
     this.spec = spec;
@@ -681,15 +723,31 @@ export class VehicleWorld {
       this.headway[c] = IDM_T_MIN + (IDM_T_MAX - IDM_T_MIN) * uniform(settings.seed, RandomStream.DriverStyle, c, 0);
       this.maxAccel[c] = IDM_A_MIN + (IDM_A_MAX - IDM_A_MIN) * uniform(settings.seed, RandomStream.DriverStyle, c, 1);
     }
-    // How each driver looks for a stall (D-083 R5, stream ParkingSearch): its type and its pickiness.
-    const mix = scenario.parameters?.stallSearch ?? VEHICLE_DEFAULTS.stallSearch;
-    const kinds = [mix.firstFree ?? 0, mix.cruise ?? 0, mix.random ?? 0];
-    if ((kinds[0] as number) + (kinds[1] as number) + (kinds[2] as number) <= 0) kinds[0] = 1;
-    this.searcher = new Uint8Array(this.carCount);
+    // How each driver looks for a stall (D-083 R5, stream ParkingSearch): its persona and its pickiness.
+    // Anyone aboard who needs a short walk (older, reduced mobility, wheelchair, a child) makes it nearDoor.
+    const given = scenario.parameters?.driverPersonas ?? {};
+    const d = VEHICLE_DEFAULTS.driverPersonas;
+    const mix = {
+      firstFree: given.firstFree ?? d.firstFree,
+      closest: given.closest ?? d.closest,
+      rowPicker: given.rowPicker ?? d.rowPicker,
+      easyParker: given.easyParker ?? d.easyParker,
+      nearDoor: given.nearDoor ?? d.nearDoor,
+    };
+    this.personaShares = mix;
+    const kinds = [mix.firstFree, mix.closest, mix.rowPicker, mix.easyParker, mix.nearDoor];
+    if (kinds.every((w) => w <= 0)) kinds[0] = 1;
+    this.persona = new Uint8Array(this.carCount);
     this.pickiness = new Float64Array(this.carCount);
     for (let c = 0; c < this.carCount; c++) {
-      this.searcher[c] = sampleCategorical(uniform(settings.seed, RandomStream.ParkingSearch, c, 0), kinds);
-      this.pickiness[c] = 0.3 + 0.7 * uniform(settings.seed, RandomStream.ParkingSearch, c, 1);
+      let needsShortWalk = false;
+      if (spec.kind !== undefined) {
+        const first = spec.first[c] as number;
+        for (let j = first; j < first + (spec.size[c] as number); j++) if ((spec.kind[j] as number) !== PersonKind.Adult) needsShortWalk = true;
+      }
+      const u = uniform(settings.seed, RandomStream.ParkingSearch, c, 0);
+      this.persona[c] = needsShortWalk ? DriverPersona.NearDoor : sampleCategorical(u, kinds);
+      this.pickiness[c] = 0.5 + 0.5 * uniform(settings.seed, RandomStream.ParkingSearch, c, 1);
     }
     const overrides = scenario.overrides ?? {};
     const roads = venue.roads ?? [];
@@ -884,6 +942,36 @@ export class VehicleWorld {
           stallCost[k] = best;
         }
       }
+      // What the personas look at (D-083 R5): the walk to the exit, the drive out, the aisle, the neighbours.
+      const walkDist = new Float64Array(n);
+      const exitTime = new Float64Array(n);
+      const row = new Int32Array(n);
+      const nbrA = new Int32Array(n).fill(-1);
+      const nbrB = new Int32Array(n).fill(-1);
+      for (let k = 0; k < n; k++) {
+        const dx = (xs[k] as number) - walk.x;
+        const dy = (ys[k] as number) - walk.y;
+        walkDist[k] = Math.sqrt(dx * dx + dy * dy);
+        const ae = accessEdge[k] as number;
+        const twin = (net.edges[ae] as Edge).twin;
+        row[k] = twin >= 0 && twin < ae ? twin : ae;
+        let best = exitBarriers.length === 0 ? 0 : Infinity;
+        for (const gi of exitBarriers) {
+          const g = this.groups[gi] as BarrierGroup;
+          let t = net.timeBetween(ae, accessPos[k] as number, g.edge, g.stopPos);
+          if (twin >= 0) t = Math.min(t, net.timeBetween(twin, (net.edges[twin] as Edge).length - (accessPos[k] as number), g.edge, g.stopPos));
+          if (t < best) best = t;
+        }
+        exitTime[k] = best;
+        if (k > 0) {
+          const ex = (xs[k] as number) - (xs[k - 1] as number);
+          const ey = (ys[k] as number) - (ys[k - 1] as number);
+          if (ex * ex + ey * ey < NEIGHBOUR_DIST * NEIGHBOUR_DIST && row[k - 1] === row[k]) {
+            nbrA[k] = k - 1;
+            nbrB[k - 1] = k;
+          }
+        }
+      }
       this.lots.push({
         index: li,
         id: l.id,
@@ -910,6 +998,11 @@ export class VehicleWorld {
         payElement: l.payStation ? (settings.payElements[l.id] ?? -1) : -1,
         payStationId: l.payStation?.id ?? null,
         stallCost,
+        walkDist,
+        exitTime,
+        row,
+        nbrA,
+        nbrB,
       });
     });
     for (const lot of this.lots) {
@@ -994,6 +1087,16 @@ export class VehicleWorld {
     // them. A car waits at its edge's stop line until it holds the node: far enough back that its
     // front stays clear of the lanes of every road crossing its own there. ---
     const nodeCount = net.nodeCount;
+    this.inside = net.routesWhere((e) => e.kind === 1);
+    this.outsNear = [];
+    for (let n = 0; n < nodeCount; n++) {
+      const list = [...(net.out[n] as number[])];
+      for (const o of net.out[n] as number[]) {
+        const eo = net.edges[o] as Edge;
+        if (eo.length < NEAR_JUNCTION) for (const x of net.out[eo.to] as number[]) if (!list.includes(x) && x !== eo.twin) list.push(x);
+      }
+      this.outsNear.push(list.sort((p, q) => p - q));
+    }
     this.controlled = new Uint8Array(nodeCount);
     this.stopBack = new Float64Array(net.edges.length);
     this.junctionRelease = new Float64Array(nodeCount);
@@ -1064,6 +1167,7 @@ export class VehicleWorld {
     this.queueOnPublic = new Uint8Array(this.groups.length);
     this.heldDist = this.groups.map(() => []);
     this.heldPublic = this.groups.map(() => []);
+    this.heldSlack = this.groups.map(() => []);
 
     this.layout = this.buildLayout(venue, frame, polylines);
   }
@@ -1352,6 +1456,7 @@ export class VehicleWorld {
       // Into the lot: the driver starts looking for a stall (D-083 R5).
       cars.phase[car] = Phase.ToStall;
       cars.picks[car] = 0;
+      cars.row[car] = -1;
       this.setGoal(car, this.pickGoal(car), g.edge, g.stopPos);
       cars.passedEntryAt[car] = time;
       if (st) {
@@ -1622,7 +1727,23 @@ export class VehicleWorld {
     if (inA < 0 || outA < 0 || inB < 0 || outB < 0) return false;
     if (inA === inB && outA === outB) return true;
     const edges = this.network.edges;
-    return outA === (edges[inB] as Edge).twin && outB === (edges[inA] as Edge).twin;
+    // Opposite ways through: they pass each other, if both go (nearly) straight on; turning, a car
+    // cuts its corner into the other's lane.
+    return outA === (edges[inB] as Edge).twin && outB === (edges[inA] as Edge).twin && this.straight(inA, outA) && this.straight(inB, outB);
+  }
+
+  /** True if a car going from edge a onto edge b turns by less than about 25 degrees. */
+  private straight(a: number, b: number): boolean {
+    const ea = this.network.edges[a] as Edge;
+    const eb = this.network.edges[b] as Edge;
+    const na = ea.xs.length - 1;
+    const ax = (ea.xs[na] as number) - (ea.xs[na - 1] as number);
+    const ay = (ea.ys[na] as number) - (ea.ys[na - 1] as number);
+    const bx = (eb.xs[1] as number) - (eb.xs[0] as number);
+    const by = (eb.ys[1] as number) - (eb.ys[0] as number);
+    const la = Math.sqrt(ax * ax + ay * ay);
+    const lb = Math.sqrt(bx * bx + by * by);
+    return la > 0 && lb > 0 && (ax * bx + ay * by) / (la * lb) > 0.9;
   }
 
   /** True if the car may take node n for this movement now: every holder is compatible, and so is everyone who asked before it. */
@@ -1781,8 +1902,35 @@ export class VehicleWorld {
       target = cars.tEdge[car] as number;
       if (target === edge && pos <= (cars.tPos[car] as number) + AT_STOP) return -1;
     } else return -1;
-    if (target < 0 || target === edge) return target === edge && (phase === Phase.ToEntry || phase === Phase.ToExit) ? -1 : this.network.nextTowards(edge, target);
-    return this.network.nextTowards(edge, target);
+    if (target < 0 || target === edge) return target === edge && (phase === Phase.ToEntry || phase === Phase.ToExit) ? -1 : this.nextFor(car, edge, target);
+    return this.nextFor(car, edge, target);
+  }
+
+  /**
+   * The next edge towards `target`: a car looking for a stall in the aisles stays in them (D-083
+   * R5; the quickest way round may be out through the exit and back in at the entry).
+   */
+  private nextFor(car: number, edge: number, target: number): number {
+    const net = this.network;
+    if (this.cars.phase[car] !== Phase.ToStall) return net.nextTowards(edge, target);
+    const e = net.edges[edge] as Edge;
+    const t = net.edges[target] as Edge;
+    if (e.kind !== 1 || t.kind !== 1) return net.nextTowards(edge, target);
+    if (e.to === t.from) return target;
+    const f = this.inside.first[e.to * net.nodeCount + t.from] as number;
+    return f >= 0 ? f : net.nextTowards(edge, target);
+  }
+
+  /** Driving time between two places for a car looking for a stall (inside the aisles where it can). */
+  private searchTime(edge: number, pos: number, target: number, targetPos: number): number {
+    const net = this.network;
+    const e = net.edges[edge] as Edge;
+    const t = net.edges[target] as Edge;
+    if (e.kind !== 1 || t.kind !== 1) return net.timeBetween(edge, pos, target, targetPos);
+    if (edge === target && pos <= targetPos) return (targetPos - pos) / e.speed;
+    const mid = this.inside.time[e.to * net.nodeCount + t.from] as number;
+    if (!Number.isFinite(mid)) return net.timeBetween(edge, pos, target, targetPos);
+    return (e.length - pos) / e.speed + mid + targetPos / t.speed;
   }
 
   /**
@@ -1827,25 +1975,58 @@ export class VehicleWorld {
     return sorted;
   }
 
+  /** How good stall s is to the car's driver, by its persona (lower is better). */
+  private personaCost(car: number, lot: LotModel, s: number): number {
+    const persona = this.persona[car] as number;
+    if (persona === DriverPersona.NearDoor) return lot.walkDist[s] as number;
+    if (persona === DriverPersona.EasyParker) {
+      const owner = this.stallOwner[lot.index] as Int32Array;
+      const a = lot.nbrA[s] as number;
+      const b = lot.nbrB[s] as number;
+      const taken = (a >= 0 && owner[a] !== -1 ? 1 : 0) + (b >= 0 && owner[b] !== -1 ? 1 : 0);
+      return (lot.exitTime[s] as number) + EASY_NEIGHBOUR * taken;
+    }
+    return lot.stallCost[s] as number;
+  }
+
   /**
-   * The stall a searching driver heads for (−1 if none is free): cruisers and first-free drivers
-   * one of the three best free stalls, whim drivers any of the better half of the free stalls
-   * (stream ParkingSearch, one draw per choice).
+   * The stall a searching driver heads for (−1 if none is free), by its persona: one of the three
+   * best free stalls for it (two for near-the-door drivers, any of the better half for first-free
+   * drivers); a row picker first picks an aisle with
+   * free stalls, the better ones more likely, and heads for the best free stall in it, keeping to that
+   * aisle while it has free stalls (stream ParkingSearch, one draw per choice).
    */
   private pickGoal(car: number): number {
     const cars = this.cars;
     const lotI = cars.lot[car] as number;
     const l = this.lots[lotI] as LotModel;
     const owner = this.stallOwner[lotI] as Int32Array;
-    const cost = l.stallCost;
     const picks = cars.picks[car] as number;
     if (picks < 255) cars.picks[car] = picks + 1;
     const free: number[] = [];
     for (let s = 0; s < l.stallCount; s++) if (owner[s] === -1) free.push(s);
     if (free.length === 0) return -1;
-    free.sort((a, b) => (cost[a] as number) - (cost[b] as number) || a - b);
     const u = uniform(this.settings.seed, RandomStream.ParkingSearch, car, 2 + picks);
-    const among = this.searcher[car] === StallSearcher.Whim ? Math.max(1, Math.ceil(free.length * VEHICLE_DEFAULTS.searchWhimShare)) : Math.min(3, free.length);
+    const persona = this.persona[car] as number;
+    if (persona === DriverPersona.RowPicker) {
+      const cost = l.stallCost;
+      free.sort((a, b) => (cost[a] as number) - (cost[b] as number) || a - b);
+      let r = cars.row[car] as number;
+      if (r < 0 || !free.some((s) => l.row[s] === r)) {
+        // Aisles with free stalls, best first; the k-th best is chosen with weight 1/√k.
+        const rows: number[] = [];
+        for (const s of free) if (!rows.includes(l.row[s] as number)) rows.push(l.row[s] as number);
+        r = rows[sampleCategorical(u, rows.map((_, k) => 1 / Math.sqrt(k + 1)))] as number;
+        cars.row[car] = r;
+      }
+      return free.find((s) => l.row[s] === r) as number;
+    }
+    const costs = new Float64Array(l.stallCount);
+    for (const s of free) costs[s] = this.personaCost(car, l, s);
+    free.sort((a, b) => (costs[a] as number) - (costs[b] as number) || a - b);
+    // A first-free driver has no particular stall in mind: it drives towards somewhere in the better
+    // half and stops at the first acceptable free stall on the way (lookForStall).
+    const among = persona === DriverPersona.FirstFree ? Math.max(1, Math.ceil(free.length / 2)) : Math.min(persona === DriverPersona.NearDoor ? 2 : 3, free.length);
     return free[Math.min(among - 1, Math.floor(u * among))] as number;
   }
 
@@ -1873,12 +2054,11 @@ export class VehicleWorld {
     const twin = (net.edges[fwd] as Edge).twin;
     let bestEdge = fwd;
     let bestPos = this.stallStop(lot, s, fwd);
-    let best = net.timeBetween(edge, pos, fwd, bestPos);
+    const best = this.searchTime(edge, pos, fwd, bestPos);
     if (twin >= 0) {
       const tp = this.stallStop(lot, s, twin);
-      const t = net.timeBetween(edge, pos, twin, tp);
+      const t = this.searchTime(edge, pos, twin, tp);
       if (t < best) {
-        best = t;
         bestEdge = twin;
         bestPos = tp;
       }
@@ -1904,9 +2084,11 @@ export class VehicleWorld {
       this.setGoal(car, this.pickGoal(car), edge, pos);
       return;
     }
-    const type = this.searcher[car] as number;
-    const any = (cars.picks[car] as number) > SEARCH_DESPERATE || st.taken >= VEHICLE_DEFAULTS.searchAnyAbove * l.stallCount;
-    if (!any && type === StallSearcher.Whim) return;
+    const persona = this.persona[car] as number;
+    const picks = cars.picks[car] as number;
+    const any = persona === DriverPersona.NearDoor ? picks > SEARCH_DESPERATE_NEAR : picks > SEARCH_DESPERATE || st.taken >= VEHICLE_DEFAULTS.searchAnyAbove * l.stallCount;
+    // A row picker heads for the best free stall of its aisle.
+    if (!any && persona === DriverPersona.RowPicker) return;
     const list = this.edgeStalls[edge] as number[];
     if (list.length === 0) return;
     const minStop = pos + (v * v) / (2 * IDM_B) + 0.5;
@@ -1922,8 +2104,9 @@ export class VehicleWorld {
       if (stop < minStop || stop > maxStop || stop >= bestStop) continue;
       if (!any) {
         const c = l.stallCost[s] as number;
-        if (type === StallSearcher.Cruiser) {
-          if (c > (l.stallCost[goal] as number)) continue;
+        if (persona !== DriverPersona.FirstFree) {
+          // Closest seekers, easy parkers and near-the-door drivers: only a stall as good as their goal.
+          if (this.personaCost(car, l, s) > this.personaCost(car, l, goal)) continue;
         } else {
           costs ??= this.freeCostsOf(lotI);
           // Rank among the free stalls (share of them that are better).
@@ -2005,14 +2188,6 @@ export class VehicleWorld {
     this.manoeuvreAt(c, lot, s, cars.phase[c] === Phase.ParkingIn, 1 - left, out);
   }
 
-  /** Where car o's stall manoeuvre ends: in its stall (turning in) or on its lane (reversing out). */
-  private endPose(o: number): Float64Array {
-    const out = this.poseC;
-    const lot = this.lots[this.cars.lot[o] as number] as LotModel;
-    this.manoeuvreAt(o, lot, this.cars.stall[o] as number, this.cars.phase[o] === Phase.ParkingIn, 1, out);
-    return out;
-  }
-
   /** True if no moving car near the aisle is in the way of car c's manoeuvre into or out of stall s (checked along the path). */
   private sweepClear(c: number, lot: LotModel, s: number, parkingIn: boolean, edge: number): boolean {
     const net = this.network;
@@ -2038,14 +2213,26 @@ export class VehicleWorld {
               const ahead = Math.min(15, v * this.settings.manoeuvre);
               const op = this.cars.pos[o] as number;
               const ol = (net.edges[x] as Edge).length;
-              for (let d = 2; d <= ahead + 1e-9 && op + d <= ol; d += 2) {
-                this.carPose(x, l, op + d, this.cars.prevEdge[o] as number, this.cars.prevLane[o] as number, this.poseC);
+              // Past the end of its edge: on along its route (onto the next edge's matching lane).
+              const nx = op + ahead > ol ? this.routeNext(o, x, op) : -1;
+              for (let d = 2; d <= ahead + 1e-9; d += 2) {
+                if (op + d <= ol) this.carPose(x, l, op + d, this.cars.prevEdge[o] as number, this.cars.prevLane[o] as number, this.poseC);
+                else if (nx >= 0 && op + d - ol <= (net.edges[nx] as Edge).length) this.carPose(nx, Math.min(l, (net.edges[nx] as Edge).lanes - 1), op + d - ol, x, l, this.poseC);
+                else break;
                 if (this.hitsPose(me, this.poseC)) return false;
               }
             }
-            // A car manoeuvring there: also where it will end up.
+            // A car manoeuvring there: anywhere on the rest of its way.
             const ph = this.cars.phase[o] as number;
-            if ((ph === Phase.ParkingIn || ph === Phase.PullOut) && this.hitsPose(me, this.endPose(o))) return false;
+            if (ph === Phase.ParkingIn || ph === Phase.PullOut) {
+              const olot = this.lots[this.cars.lot[o] as number] as LotModel;
+              const m = this.settings.manoeuvre;
+              const t0 = m > 0 ? Math.max(0, Math.min(1, 1 - ((this.cars.phaseUntil[o] as number) - this.now) / m)) : 1;
+              for (const u of SWEEP_SAMPLES) {
+                this.manoeuvreAt(o, olot, this.cars.stall[o] as number, ph === Phase.ParkingIn, t0 + (1 - t0) * u, this.poseC);
+                if (this.hitsPose(me, this.poseC)) return false;
+              }
+            }
           }
         }
       }
@@ -2223,12 +2410,14 @@ export class VehicleWorld {
    */
   private markManoeuvres(): void {
     for (const list of this.manoeuvreBlocks) list.length = 0;
+    this.manoeuvring.length = 0;
     const cars = this.cars;
     const net = this.network;
     for (let li = 0; li < this.laneLists.length; li++) {
       for (const car of this.laneLists[li] as number[]) {
         const phase = cars.phase[car] as number;
         if (phase !== Phase.ParkingIn && phase !== Phase.PullOut) continue;
+        this.manoeuvring.push(car);
         const edge = cars.edge[car] as number;
         const e = net.edges[edge] as { twin: number; length: number };
         if (e.twin < 0) continue;
@@ -2258,7 +2447,7 @@ export class VehicleWorld {
     let cur = edge;
     while (offset < this.spacing) {
       if (cur === targetEdge) return Infinity;
-      const next = this.network.nextTowards(cur, targetEdge);
+      const next = this.nextFor(car, cur, targetEdge);
       if (next < 0) return Infinity;
       const lanes = g !== null && next === g.edge ? g.laneCount : (this.network.edges[next] as { lanes: number }).lanes;
       let best = -Infinity;
@@ -2352,18 +2541,41 @@ export class VehicleWorld {
         if (po < to - reach || po > to + reach) continue;
         if (po < pos || (po === pos && l > lane)) continue;
         if (this.hits(me, o)) return true;
+        // Lanes merging after the junction: keep out of the path of the car ahead crossing over.
+        if (e.length - po < NEAR_JUNCTION && e.length - to < NEAR_JUNCTION) {
+          const nx = this.routeNext(o, edge, po);
+          if (nx >= 0) {
+            const en = net.edges[nx] as Edge;
+            const nl = Math.min(l, en.lanes - 1);
+            for (let d = 0; d <= this.settings.carLength + 1e-9 && d <= en.length; d += 1.5) {
+              this.carPose(nx, nl, d, edge, l, this.poseC);
+              if (this.hitsPose(me, this.poseC)) return true;
+            }
+          }
+        }
       }
     }
     if (e.length - to < NEAR_JUNCTION) {
       const myDist = e.length - pos;
-      for (const out of net.out[e.to] as number[]) {
+      // Cars just past the junction, also past a short edge after it (their rear reaches back).
+      const outs = this.outsNear[e.to] as number[];
+      for (const out of outs) {
         const eo = net.edges[out] as { lanes: number };
         for (let l = 0; l < eo.lanes; l++) {
           const ol = this.listOf(out, l);
           for (let m = ol.length - 1; m >= 0; m--) {
             const o = ol[m] as number;
-            if ((cars.pos[o] as number) >= NEAR_JUNCTION) break;
+            const po = cars.pos[o] as number;
+            if (po >= NEAR_JUNCTION) break;
             if (this.hits(me, o)) return true;
+            // Its rear still swinging across the junction (lanes merging): where it will pass.
+            if (po < this.settings.carLength && (cars.prevEdge[o] as number) >= 0) {
+              const ln = (net.edges[out] as Edge).length;
+              for (let d = 1.5; d <= this.settings.carLength + 1e-9 && po + d <= ln; d += 1.5) {
+                this.carPose(out, l, po + d, cars.prevEdge[o] as number, cars.prevLane[o] as number, this.poseC);
+                if (this.hitsPose(me, this.poseC)) return true;
+              }
+            }
           }
         }
       }
@@ -2396,6 +2608,21 @@ export class VehicleWorld {
         }
       }
     }
+    // A car turning into or out of a stall nearby (its rear may swing into another aisle): where it
+    // is and where it will be a second from now.
+    for (const o of this.manoeuvring) {
+      const ph = cars.phase[o] as number;
+      if (o === car || (ph !== Phase.ParkingIn && ph !== Phase.PullOut)) continue;
+      const dx = (cars.x[o] as number) - (me[0] as number);
+      const dy = (cars.y[o] as number) - (me[1] as number);
+      if (dx * dx + dy * dy > 64) continue;
+      if (this.hits(me, o)) return true;
+      const lot = this.lots[cars.lot[o] as number] as LotModel;
+      const m = this.settings.manoeuvre;
+      const t = m > 0 ? Math.min(1, 1 - ((cars.phaseUntil[o] as number) - this.now - 1) / m) : 1;
+      this.manoeuvreAt(o, lot, cars.stall[o] as number, ph === Phase.ParkingIn, Math.max(0, t), this.poseC);
+      if (this.hitsPose(me, this.poseC)) return true;
+    }
     return false;
   }
 
@@ -2416,7 +2643,7 @@ export class VehicleWorld {
     const nodes = [pos < NEAR_JUNCTION ? e.from : -1, e.length - pos < NEAR_JUNCTION ? e.to : -1];
     for (const node of nodes) {
       if (node < 0) continue;
-      for (const list of [net.out[node] as number[], net.in[node] as number[]]) {
+      for (const list of [this.outsNear[node] as number[], net.in[node] as number[]]) {
         for (const other of list) {
           if (other === edge) continue;
           const eo = net.edges[other] as { lanes: number; length: number };
@@ -2644,7 +2871,7 @@ export class VehicleWorld {
     const toBarrier = phase === Phase.ToEntry || phase === Phase.ToExit;
     const targetEdge = toBarrier ? (this.groups[gi] as BarrierGroup).edge : (cars.tEdge[car] as number);
     if (targetEdge < 0) return 0;
-    const next = net.nextTowards(edge, targetEdge);
+    const next = this.nextFor(car, edge, targetEdge);
     if (next < 0) return 0;
     // Across a junction only while holding it (D-083 R5).
     if (!this.requestJunction(car, edge, next, tick)) return 0;
@@ -2694,9 +2921,45 @@ export class VehicleWorld {
   private landing(car: number, edge: number, next: number, lane: number, pos: number): number {
     const list = this.listOf(next, lane);
     const prevLane = this.cars.lane[car] as number;
-    if (!this.blockedAt(car, next, lane, list.length, list, 0, pos, edge, prevLane)) return pos;
-    if (pos > 0 && !this.blockedAt(car, next, lane, list.length, list, 0, 0, edge, prevLane)) return 0;
+    if (!this.blockedAt(car, next, lane, list.length, list, 0, pos, edge, prevLane) && !this.mergeBlocked(car, edge, next, lane, pos)) return pos;
+    if (pos > 0 && !this.blockedAt(car, next, lane, list.length, list, 0, 0, edge, prevLane) && !this.mergeBlocked(car, edge, next, lane, 0)) return 0;
     return -1;
+  }
+
+  /**
+   * True if a car crossing from `edge` onto `next` (front at `pos`, lane `lane`) would overlap a car
+   * still on a road into the same junction (another lane of its own edge included: lanes merging)
+   * that is nearer to the junction than it was (then the lower edge, then the lower lane goes first).
+   */
+  private mergeBlocked(car: number, edge: number, next: number, lane: number, pos: number): boolean {
+    const cars = this.cars;
+    const net = this.network;
+    const e = net.edges[edge] as Edge;
+    const myDist = e.length - (cars.pos[car] as number);
+    const myLane = cars.lane[car] as number;
+    const me = this.poseA;
+    this.carPose(next, lane, pos, edge, myLane, me);
+    for (const inc of net.in[e.to] as number[]) {
+      const ei = net.edges[inc] as Edge;
+      for (let l = 0; l < ei.lanes; l++) {
+        if (inc === edge && l === myLane) continue;
+        const il = this.listOf(inc, l);
+        if (il.length === 0) continue;
+        const o = il[0] as number;
+        if (o === car) continue;
+        const dist = ei.length - (cars.pos[o] as number);
+        if (dist >= NEAR_JUNCTION || dist > myDist || (dist === myDist && (inc > edge || (inc === edge && l > myLane)))) continue;
+        if (this.hits(me, o)) return true;
+        // Nor anywhere along the way while its rear swings across the junction.
+        const ln = (net.edges[next] as Edge).length;
+        for (let d = 1.5; d <= this.settings.carLength + 1e-9 && pos + d <= ln; d += 1.5) {
+          this.carPose(next, lane, pos + d, edge, myLane, this.poseC);
+          this.poseOf(o, this.poseB);
+          if (this.hitsPose(this.poseC, this.poseB)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Checks what a car has reached after moving: its stop line, its stall access, its road end. */
@@ -2709,7 +2972,8 @@ export class VehicleWorld {
         cars.ready[car] = 1;
         (this.bank as LaneBank).markReady(cars.barrierLane[car] as number, car);
       }
-    } else if (phase === Phase.ToStall && edge === cars.tEdge[car] && pos >= (cars.tPos[car] as number) - AT_STOP) {
+    } else if (phase === Phase.ToStall && edge === cars.tEdge[car] && Math.abs(pos - (cars.tPos[car] as number)) <= AT_STOP) {
+      // (A stall chosen behind the car on its own edge is reached the long way round.)
       // At the stall it was heading for (D-083 R5): take it if it is still free, else look again.
       const lotI = cars.lot[car] as number;
       const lot = this.lots[lotI] as LotModel;
@@ -2733,7 +2997,25 @@ export class VehicleWorld {
       cars.manY[car] = p[1] as number;
       cars.manHx[car] = p[2] as number;
       cars.manHy[car] = p[3] as number;
-      if (!this.sweepClear(car, lot, s, true, edge)) return;
+      if (!this.sweepClear(car, lot, s, true, edge)) {
+        // Kept from turning in for long (a car waiting for the junction this one stands in, say):
+        // it gives the stall up and looks for another one.
+        if (Number.isNaN(cars.blockedSince[car] as number)) cars.blockedSince[car] = this.now;
+        else if (this.now - (cars.blockedSince[car] as number) > STALL_GIVE_UP) {
+          const other = this.pickGoal(car);
+          if (other >= 0) {
+            owner[s] = -1;
+            (this.lotState[lotI] as Record<LotScalar, number>).taken -= 1;
+            cars.stall[car] = -1;
+            cars.token[car] = 1;
+            cars.blockedSince[car] = NaN;
+            this.setGoal(car, other, edge, pos);
+            this.progressed = true;
+          }
+        }
+        return;
+      }
+      cars.blockedSince[car] = NaN;
       cars.phase[car] = Phase.ParkingIn;
       cars.phaseUntil[car] = this.now + this.settings.manoeuvre;
       this.progressed = true;
@@ -2756,6 +3038,8 @@ export class VehicleWorld {
     const st = this.lotState[lotI] as Record<LotScalar, number>;
     const s = cars.stall[car] as number;
     cars.edge[car] = -1;
+    cars.vx[car] = 0;
+    cars.vy[car] = 0;
     cars.phase[car] = Phase.Parked;
     st.inStalls += 1;
     st.parked += 1;
@@ -2823,6 +3107,7 @@ export class VehicleWorld {
     this.queueOnPublic.fill(0);
     for (const list of this.heldDist) list.length = 0;
     for (const list of this.heldPublic) list.length = 0;
+    for (const list of this.heldSlack) list.length = 0;
     for (let li = 0; li < this.laneLists.length; li++) {
       const list = this.laneLists[li] as number[];
       for (const car of list) {
@@ -2860,7 +3145,11 @@ export class VehicleWorld {
           const gi = cars.barrier[car] as number;
           const g = this.groups[gi] as BarrierGroup;
           (this.heldDist[gi] as number[]).push(net.distanceBetween(edge, cars.pos[car] as number, g.edge, g.stopPos));
-          (this.heldPublic[gi] as number[]).push((net.edges[edge] as { publicRoad: boolean }).publicRoad ? 1 : 0);
+          const ed = net.edges[edge] as Edge;
+          (this.heldPublic[gi] as number[]).push(ed.publicRoad ? 1 : 0);
+          // Held at a junction's stop line: the box and the room needed beyond it are part of the queue.
+          const atJunction = this.controlled[ed.to] === 1 && !this.holds(car, ed.to) && (cars.pos[car] as number) >= ed.length - (this.stopBack[edge] as number) - AT_STOP;
+          (this.heldSlack[gi] as number[]).push(atJunction ? (this.stopBack[edge] as number) + (this.junctionRelease[ed.to] as number) : 0);
         }
       }
     }
@@ -2870,12 +3159,13 @@ export class VehicleWorld {
       const dist = this.heldDist[gi] as number[];
       if (dist.length === 0) return;
       const pub = this.heldPublic[gi] as number[];
+      const slack = this.heldSlack[gi] as number[];
       const order = dist.map((_, k) => k).sort((a, b) => (dist[a] as number) - (dist[b] as number) || a - b);
       let reach = -Infinity;
       let front = 0;
       for (const k of order) {
         const d = dist[k] as number;
-        if (d - front > maxGap) break;
+        if (d - front > maxGap + (slack[k] as number)) break;
         front = d;
         reach = d;
         this.queueCars[gi] = (this.queueCars[gi] as number) + 1;

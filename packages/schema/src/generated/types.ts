@@ -33,7 +33,7 @@ export type Probability = number;
  */
 export type BarrierServiceType = "ticket" | "plate" | "card" | "payAtBarrier";
 /**
- * Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter stallSearch.
+ * Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter driverPersonas.
  */
 export type StallChoice = "nearestEntry" | "nearestWalkingExit";
 /**
@@ -577,7 +577,7 @@ export interface ScenarioParameters {
    */
   parkManoeuvre?: number;
   demographics?: Demographics;
-  stallSearch?: StallSearch;
+  driverPersonas?: DriverPersonas;
 }
 /**
  * Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).
@@ -589,12 +589,14 @@ export interface Demographics {
   familyShare?: Probability;
 }
 /**
- * How drivers look for a stall inside a car park, as relative shares of three kinds of driver (default firstFree 0.45, cruise 0.35, random 0.2, assumed): firstFree takes the first free stall it passes that is good enough for it; cruise drives towards the best stalls (by the lot's stallChoice) and takes the best free one there, looping if it was taken; random picks a stall on a whim among the better half of the free stalls. Above 85% occupancy everybody takes the first free stall they pass.
+ * Driver personas looking for a stall inside a car park, as relative shares (D-083 R5). The kinds follow the parking-search literature (Polak & Axhausen 1990; Krapivsky & Redner's meek and prudent drivers; choosing a row versus cruising; walking distance weighing more for older and less mobile people), but no study gives shares: the defaults are assumed (firstFree 0.35, closest 0.25, rowPicker 0.2, easyParker 0.1, nearDoor 0.1). firstFree takes the first acceptable free stall it passes on the way in; closest heads for the best free stall (by the lot's stallChoice) and loops if it was taken; rowPicker picks an aisle, the better ones more likely, and takes the best free stall in it; easyParker prefers stalls with free neighbours that are quick to drive out of and accepts a longer walk; nearDoor heads for the stalls nearest the lot's walking exit and accepts a long search. These shares apply to cars with nobody aboard who needs a short walk: a car carrying an older person, someone of reduced mobility, a wheelchair user or a child is always nearDoor, so the demographics shift the mix. Above 85% occupancy everybody but nearDoor drivers takes the first free stall they pass.
  */
-export interface StallSearch {
+export interface DriverPersonas {
   firstFree?: number;
-  cruise?: number;
-  random?: number;
+  closest?: number;
+  rowPicker?: number;
+  easyParker?: number;
+  nearDoor?: number;
 }
 /**
  * Changes to one element, keyed by its id: a gate group, screening stage, pay station, vehicle barrier or parking lot. Fields that do not apply to the element are ignored. scanFailureRate is the scan failure rate of a gate group and the misread rate of a plate-recognition barrier; serviceType applies to vehicle barriers; paymentMode, stallChoice and overflow to parking lots.
@@ -778,6 +780,16 @@ export interface VehicleParameters {
    * Seconds a car blocks the aisle while turning into or out of a stall.
    */
   parkManoeuvre: number;
+  /**
+   * Driver persona shares used for the stall search (defaults, assumed, merged with the scenario's driverPersonas). Cars carrying an older person, someone of reduced mobility, a wheelchair user or a child are nearDoor regardless.
+   */
+  driverPersonas?: {
+    firstFree: number;
+    closest: number;
+    rowPicker: number;
+    easyParker: number;
+    nearDoor: number;
+  };
   barriers: ResolvedBarrier[];
   lots: ResolvedLot[];
 }

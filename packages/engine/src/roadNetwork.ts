@@ -246,18 +246,29 @@ export class RoadNetwork {
   // --- Routing ---
 
   private computeRoutes(): void {
+    const r = this.routesWhere(() => true);
+    this.time = r.time;
+    this.dist = r.dist;
+    this.first = r.first;
+  }
+
+  /**
+   * Quickest paths between all pairs of nodes over only the edges `allowed` accepts (D-083 R5: cars
+   * looking for a stall stay inside their car park). first[a·n + b] is the first edge from a to b.
+   */
+  routesWhere(allowed: (e: Edge) => boolean): { time: Float64Array<ArrayBuffer>; dist: Float64Array<ArrayBuffer>; first: Int32Array<ArrayBuffer> } {
     const n = this.n;
-    this.time = new Float64Array(n * n).fill(Infinity);
-    this.dist = new Float64Array(n * n).fill(Infinity);
-    this.first = new Int32Array(n * n).fill(-1);
+    const time = new Float64Array(n * n).fill(Infinity);
+    const dist = new Float64Array(n * n).fill(Infinity);
+    const first = new Int32Array(n * n).fill(-1);
     const heapNode: number[] = [];
     const heapKey: number[] = [];
     const done = new Uint8Array(n);
     for (let s = 0; s < n; s++) {
       const row = s * n;
       done.fill(0);
-      this.time[row + s] = 0;
-      this.dist[row + s] = 0;
+      time[row + s] = 0;
+      dist[row + s] = 0;
       heapNode.length = 0;
       heapKey.length = 0;
       heapPush(heapNode, heapKey, s, 0);
@@ -265,19 +276,21 @@ export class RoadNetwork {
         const u = heapPop(heapNode, heapKey);
         if (done[u] === 1) continue;
         done[u] = 1;
-        const tu = this.time[row + u] as number;
+        const tu = time[row + u] as number;
         for (const eid of this.out[u] as number[]) {
           const e = this.edges[eid] as Edge;
+          if (!allowed(e)) continue;
           const t = tu + e.length / e.speed;
-          if (t < (this.time[row + e.to] as number)) {
-            this.time[row + e.to] = t;
-            this.dist[row + e.to] = (this.dist[row + u] as number) + e.length;
-            this.first[row + e.to] = u === s ? eid : (this.first[row + u] as number);
+          if (t < (time[row + e.to] as number)) {
+            time[row + e.to] = t;
+            dist[row + e.to] = (dist[row + u] as number) + e.length;
+            first[row + e.to] = u === s ? eid : (first[row + u] as number);
             heapPush(heapNode, heapKey, e.to, t);
           }
         }
       }
     }
+    return { time, dist, first };
   }
 
   /** First edge of the quickest path from node a to node b; −1 if a = b or b is unreachable. */

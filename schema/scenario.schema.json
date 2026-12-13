@@ -283,14 +283,14 @@
         "demographics": {
           "$ref": "#/definitions/Demographics"
         },
-        "stallSearch": {
-          "$ref": "#/definitions/StallSearch"
+        "driverPersonas": {
+          "$ref": "#/definitions/DriverPersonas"
         }
       }
     },
-    "StallSearch": {
-      "title": "StallSearch",
-      "description": "How drivers look for a stall inside a car park, as relative shares of three kinds of driver (default firstFree 0.45, cruise 0.35, random 0.2, assumed): firstFree takes the first free stall it passes that is good enough for it; cruise drives towards the best stalls (by the lot's stallChoice) and takes the best free one there, looping if it was taken; random picks a stall on a whim among the better half of the free stalls. Above 85% occupancy everybody takes the first free stall they pass.",
+    "DriverPersonas": {
+      "title": "DriverPersonas",
+      "description": "Driver personas looking for a stall inside a car park, as relative shares (D-083 R5). The kinds follow the parking-search literature (Polak & Axhausen 1990; Krapivsky & Redner's meek and prudent drivers; choosing a row versus cruising; walking distance weighing more for older and less mobile people), but no study gives shares: the defaults are assumed (firstFree 0.35, closest 0.25, rowPicker 0.2, easyParker 0.1, nearDoor 0.1). firstFree takes the first acceptable free stall it passes on the way in; closest heads for the best free stall (by the lot's stallChoice) and loops if it was taken; rowPicker picks an aisle, the better ones more likely, and takes the best free stall in it; easyParker prefers stalls with free neighbours that are quick to drive out of and accepts a longer walk; nearDoor heads for the stalls nearest the lot's walking exit and accepts a long search. These shares apply to cars with nobody aboard who needs a short walk: a car carrying an older person, someone of reduced mobility, a wheelchair user or a child is always nearDoor, so the demographics shift the mix. Above 85% occupancy everybody but nearDoor drivers takes the first free stall they pass.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -298,11 +298,19 @@
           "type": "number",
           "minimum": 0
         },
-        "cruise": {
+        "closest": {
           "type": "number",
           "minimum": 0
         },
-        "random": {
+        "rowPicker": {
+          "type": "number",
+          "minimum": 0
+        },
+        "easyParker": {
+          "type": "number",
+          "minimum": 0
+        },
+        "nearDoor": {
           "type": "number",
           "minimum": 0
         }

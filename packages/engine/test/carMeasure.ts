@@ -24,7 +24,7 @@ export interface CarMeasure {
   drivingChecked: number;
   offLane: number;
   offSurface: number;
-  /** Driving car-ticks whose centre is off the roads and aisles as drawn (venue lane counts, no barrier widening). */
+  /** Driving car-ticks whose centre is off the roads, aisles and widened barrier approaches of the layout (what a view draws). */
   offDrawn: number;
   maxOffLane: number;
   /** Car-ticks that moved more than 1.5 × the fastest edge's distance per tick. */
@@ -32,6 +32,10 @@ export interface CarMeasure {
   maxJump: number;
   /** Per lot: stall indices in the order they were first taken. */
   fillOrder: number[][];
+  /** Per lot: the search time (entry barrier to parked, s) of each car, in the order they parked. */
+  searchTimes: number[][];
+  /** Every car that parked: its lot, stall and search time, in the order they parked. */
+  parked: { car: number; lot: number; stall: number; search: number }[];
   examples: string[];
 }
 
@@ -116,6 +120,8 @@ export function measureCars(run: Run, opts: { tolerance?: number; maxTicks?: num
   };
   for (const r of layout.roads) addDrawn(r.points, (Math.max(1, r.laneCount) * LANE_WIDTH * (r.direction === "twoWay" ? 2 : 1)) / 2);
   for (const a of layout.aisles) addDrawn(a.points, LANE_WIDTH);
+  // Barrier approaches wider than their road are part of the drawn surface (VehicleLayout.approaches).
+  for (const a of layout.approaches) addDrawn(a.points, a.width / 2);
   let vmax = 0;
   for (const e of world.network.edges) vmax = Math.max(vmax, e.speed);
   const jumpLimit = 1.5 * vmax * world.settings.tickSeconds + 0.5;
@@ -133,10 +139,13 @@ export function measureCars(run: Run, opts: { tolerance?: number; maxTicks?: num
     jumps: 0,
     maxJump: 0,
     fillOrder: world.lots.map(() => []),
+    searchTimes: world.lots.map(() => []),
+    parked: [],
     examples: [],
   };
   const seenPairs = new Set<number>();
   const seenStall = world.lots.map((l) => new Uint8Array(l.stallCount));
+  const parkedSeen = new Uint8Array(world.carCount);
   const n = world.carCount;
   const lastX = new Float64Array(n).fill(NaN);
   const lastY = new Float64Array(n).fill(NaN);
@@ -172,6 +181,11 @@ export function measureCars(run: Run, opts: { tolerance?: number; maxTicks?: num
           seen[s] = 1;
           (m.fillOrder[lot] as number[]).push(s);
         }
+        if (phase === CarPhase.Parked && parkedSeen[c] === 0) {
+          parkedSeen[c] = 1;
+          (m.searchTimes[lot] as number[]).push(run.time - (cars.passedEntryAt[c] as number));
+          m.parked.push({ car: c, lot, stall: s, search: run.time - (cars.passedEntryAt[c] as number) });
+        }
       }
       // Jumps between ticks.
       if (!Number.isNaN(lastX[c] as number) && phase !== CarPhase.Parked) {
@@ -202,7 +216,7 @@ export function measureCars(run: Run, opts: { tolerance?: number; maxTicks?: num
         if (dLane > m.maxOffLane) m.maxOffLane = dLane;
         if (dLane > LANE_WIDTH / 2 + tol) {
           m.offLane++;
-          if (m.examples.length < 30) m.examples.push(`offLane t=${m.ticks} car ${c} ${PHASE_NAMES[phase]} edge ${cars.edge[c]} pos ${(cars.pos[c] as number).toFixed(2)} prev ${cars.prevEdge[c]} d=${dLane.toFixed(2)}`);
+          if (m.examples.length < 30 && opts.exampleKind === undefined) m.examples.push(`offLane t=${m.ticks} car ${c} ${PHASE_NAMES[phase]} edge ${cars.edge[c]} pos ${(cars.pos[c] as number).toFixed(2)} prev ${cars.prevEdge[c]} d=${dLane.toFixed(2)}`);
         }
         if (!surfaceOk) m.offSurface++;
         let drawnOk = false;
