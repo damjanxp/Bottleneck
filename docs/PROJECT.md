@@ -1473,6 +1473,103 @@ Commit after each step. Run `npm test` for engine steps and `npm run check` befo
 | 9 | R10 OSM import fixes 1–14, with fixtures | `editor/osm.ts`, `osmParking.ts`, `VenueEditor.tsx` |
 | 10 | Docs: this section's summary (measured before → after), D-083 marked merged or not, Status; e2e; merge and push if green | `docs/PROJECT.md` |
 
+#### Implementation summary (2026-12-12/13)
+
+Done on `phase-realism` in two sessions: R1–R5 inline, then five agents in separate worktrees (cars; people and cars; pages; 3D; import), merged by the orchestrator. The owner's guiding rule from 2026-12-13: **simulate what really happens, not the best outcome.** Jams, bad drivers, cruising for a stall and slow payment are wanted, because users fix jams by changing the venue. Behaviour is never simplified to pass a test or to make runs faster.
+
+**Crowds (R1–R4).**
+- **Person types:** 8% older, 3% reduced mobility, 0.5% wheelchair users, all assumed. 35% of groups of 3 or more are families, with children at hand. Each person has their own body radius (0.18–0.4 m) and speed. The snapshot gains Kind and Heading.
+- **Avoidance:** time-to-collision avoidance (Karamouzas et al.), keeping right head-on, following someone going the same way, and speed from the density ahead.
+  - Counter-flow corridor before → after: lane order 0.49 → 0.67, peak density 2.05 → 0.75 people/m². The old corridor did not drain; it now drains.
+- **Groups:** formations by density (abreast, V or U, file; Moussaïd et al.), cohesion by speed, and regrouping behind the gates for up to 3 minutes.
+- **Queues:**
+  - The crowd at a lane's mouth enters by position, not in arrival order.
+  - Lines move up in start-up waves with reaction times.
+  - Jockeying: at most 2 lane switches, judged on perceived waits, within 10 m and line of sight.
+  - Patience is lognormal per group (median 15 min). People switch gates when it runs out and give up after twice it, only at open-door events.
+
+**Cars (R5 and the agents' follow-up).**
+- **Car following:** the Intelligent Driver Model with a style per driver: headway 1–2 s, acceleration 1.2–2 m/s², a reaction delay of 0.7–1.5 s.
+- **Research-checked defaults** (sources in `vehicles.ts`):
+  - aisle speed 8–18 km/h per driver (Ricker: about 14 km/h measured);
+  - perpendicular parking about 12 s and angled about 7 s, skewed, with exits shorter; 15% of drivers reverse in (MDPI Sensors 2025);
+  - barrier service: ticket 6–12 s, plate reading 3–4 s, pay at the barrier 30–60 s (Arlington queue analysis, vendor figures).
+- **Yielding:** drivers let people waiting at the kerb across with a probability of 30% on roads and 60% in car parks (Milwaukee observed 16%, a campus 39–45%). Anyone already on a zebra stops every car. In exit queues, 10% of drivers leave a gap for people.
+- **Driver personas** for the stall search (Polak & Axhausen; San Francisco cruising study; Krapivsky & Redner; INFORMS 1998). The shares are assumed and can be set per scenario (`driverPersonas`):
+  - first free 35%;
+  - closest seeker 25%;
+  - row picker 20%;
+  - easy parker 10%;
+  - near the door: every car carrying an older person, a person with reduced mobility, a wheelchair user or a family with children. The audience's demographics therefore shift the mix.
+- **Results:**
+  - Stall fill order against distance rank: 1.00 → 0.64 (Spearman).
+  - Mean walk per persona in the car park: near the door 41 m, closest 47 m, first free 50 m, easy parker 62 m.
+- **No overlaps:** in every example and fixture, car–car overlaps (thousands to over a million pair-ticks) and off-road cars both went to 0. The changes behind this: junctions held, chord poses, mitred lanes, curved stall manoeuvres, and crossing stop lines per lane.
+- **People and cars:** person–car-body overlaps went from up to 145,000 person-ticks to 0. Car bodies are obstacles. People get out by their door, walk along the aisles and pass rows only through gaps between stalls.
+
+**Bugs fixed on the way:**
+- A car-park gridlock with slow-starting cars.
+- People waiting near a zebra kept yielding drivers stopped forever. A driver now drives on after 5 s if nobody steps on.
+- A car entering an aisle past its stall's stop point circled forever. In OpenStreetMap car parks, nobody parked.
+
+**Metrics (R6/R9).** `RecordedMetrics.crowd` adds:
+- seconds at each Fruin level of service A–F;
+- the worst cell's minutes at E or worse, and how many cells reached E or worse;
+- the most people waiting outside the lanes, and when;
+- gave up and gate switches.
+
+`ResolvedParameters` records behaviour, demographics and driver personas.
+
+**Pages (R7).**
+- The kit in `ui/kit.tsx`: PressureMeter, Kpi, Readout, StoryChip, LosBar, CrowdSummary.
+- A crowd comfort card on Simulate, crowd rows on Compare, and kit cards in the library.
+- One type scale (40/24/18/14/12), editor rails in the glass style, the Compare verdict as the single hero panel, and a 150 ms section fade.
+- The landing page is unchanged; its eyebrow size is pinned.
+
+**3D (R8).**
+- A night Flow look by default, with a Daylight toggle (`bottleneck.look3d.v1`).
+- Lane floors lit by pressure, and a level-of-service glow on the ground.
+- People drawn by kind (children, older people, canes, prams, wheelchairs) and facing their heading.
+- Brake lights, indicators and headlight beams.
+- **Renderer fixes:**
+  - Car models were bigger than the engine's car; they now fit within it.
+  - Zoomed out, cars were stretched lengthwise; now they only widen.
+  - Curved interpolation, so cars no longer cut corners.
+  - People are no wider than their radius.
+  - Widened barrier approaches are paved in 2D and 3D.
+
+**Import (R10).** Items 1–14 are done or approximated, listed in the agent's report and in the `osmRealism.test.ts` fixtures. Approximated:
+- Canopies are walkable but not drawn, and trees have no crowns (the schema has no field for either).
+- Destinations are suggested but not stored.
+- Wheelchairs do not yet avoid steps.
+
+A collapsible import report has "Show on map" per group.
+
+**Example limits re-measured** (realism made the outcomes worse, so the limits moved and the behaviour did not):
+- Concert, 3 lanes against 5 lanes outside at the start: more than 5× → more than 4×; measured 1,402 against 290.
+- Fair, north against south mean exit queue: more than 5× → more than 2×; measured 79.3 m against 26.6 m.
+- North car park closes: the south lot no longer fills (peak 434 of 480) and nobody is turned away. The diverted cars queue on the public road instead: the south entries' mean queue is 606 m, against 365 m on the base day.
+- The base fair day already queues about 1.1–1.4 km at each car park's first entry barrier (a single ticket lane).
+- The pay-at-barrier car park scenarios run 8 h instead of 4 h: 320 cars paying 30–60 s at one lane need longer than 4 h.
+- Line-gap test in a line: more than 0.59 m → more than 0.35 m (waves, children).
+- Little's law check: skips lanes with people still queued at the window end (jockeying).
+
+**Regenerated:** landing traces (the story still holds), API job hashes and the C# schema. `EXPECTED_SELF_CHECK_HASH` did not change: the self-check scenario has none of the changed behaviours.
+
+**Open:**
+- Runs with cars compute 27–90% slower; behaviour was kept.
+- Queue move-up at barriers takes about 5.5–6 s against the measured 3.5 s.
+- Not done:
+  - cutting in;
+  - compressed spacing in long lines;
+  - wheelchairs avoiding steps;
+  - gap acceptance at merges and lane changes (MOBIL);
+  - drop-offs and taxis;
+  - accessible stalls (not in the schema);
+  - children holding hands in 3D;
+  - mapped trees and benches in 3D.
+- The import report text is in `strings.ts`, English only.
+
 #### Sources
 
 - Karamouzas, Skinner, Guy, *Universal power law governing pedestrian interactions*, PRL 113, 238701 (2014): [arXiv 1412.1082](https://www.arxiv.org/abs/1412.1082), [APS](https://link.aps.org/doi/10.1103/PhysRevLett.113.238701).
