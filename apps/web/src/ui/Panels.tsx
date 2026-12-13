@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentState, type LaneLayout, type LaneLive, type LaneReport } from "@bottleneck/engine";
-import type { ElementReport, LanePeriod } from "@bottleneck/schema";
+import type { CrowdMetrics, ElementReport, LanePeriod } from "@bottleneck/schema";
 import { formatCount, formatDuration, formatPercent, formatRelativeClock, formatWallClock } from "../sim/format.ts";
 import type { Headline, HeadlineKind } from "../sim/headline.ts";
 import type { ParameterRow } from "../sim/parameters.ts";
 import type { EventPhase } from "../sim/parking.ts";
 import { strings } from "../strings.ts";
 import { IconChevron, InfoTip } from "./icons.tsx";
+import { CrowdSummary, PressureMeter, Readout, StoryChip, levelWord } from "./kit.tsx";
 import { ShapeIcon, stateShape } from "./Legend.tsx";
-import { btnGhost, btnSmall, cardTitle, chip, chipAccent, chipBad, chipWarn, details, detailsSummary, num, panel, pressureBg, pressureLevel, pressureStyle, pressureText, th } from "./styles.ts";
+import { btnGhost, btnSmall, cardTitle, chip, chipBad, chipWarn, details, detailsSummary, num, panel, pressureBg, pressureLevel, pressureStyle, pressureText, th } from "./styles.ts";
 
 // ---- Shared pieces of the inspector (redesign 2: a quiet control room, numbers first).
 
@@ -25,9 +26,9 @@ export function KpiValue({ text, level, small = false }: { text: string; level?:
   const parts = text.split(/(\d[\d,.]*)/).filter((p) => p !== "");
   const color = level === undefined ? "text-fg" : (pressureText[level] ?? "text-fg");
   // A status in words ("not empty yet"): quieter than a number.
-  if (!/\d/.test(text)) return <span className="font-display text-base leading-tight font-medium text-muted">{text}</span>;
+  if (!/\d/.test(text)) return <span className="font-display text-lg leading-tight font-medium text-muted">{text}</span>;
   return (
-    <span className={`font-display ${small ? "text-xl" : "text-[28px]"} leading-none font-semibold tracking-tight tabular ${color}`}>
+    <span className={`font-display ${small ? "text-lg" : "text-2xl"} leading-none font-semibold tracking-tight tabular ${color}`}>
       {parts.map((p, k) =>
         /^\d/.test(p) ? (
           <span key={k}>{p}</span>
@@ -190,7 +191,7 @@ export function Headlines({ items, clock, total }: { items: Headline[]; clock: C
                 <KpiValue text={t.value} level={kpiLevel(h, total)} />
               </dd>
               {h.split && (
-                <dd className="text-[11px] text-muted">
+                <dd className="text-xs text-muted">
                   <span className={num}>{formatCount(h.split.onSite)}</span> {H.onSite} · <span className={num}>{formatCount(h.split.notArrived)}</span> {H.notArrived}
                 </dd>
               )}
@@ -202,6 +203,15 @@ export function Headlines({ items, clock, total }: { items: Headline[]; clock: C
         {announced}
       </p>
     </section>
+  );
+}
+
+/** Crowd comfort of the run so far (level of service, minutes at E or worse, waiting outside). Absent for runs without the metric. */
+export function CrowdCard({ crowd, clock }: { crowd: CrowdMetrics; clock: ClockInfo }) {
+  return (
+    <Section id="crowd-heading" title={strings.crowd.heading} hint={strings.crowd.hint} collapsible>
+      <CrowdSummary crowd={crowd} formatAt={(t) => formatRelativeClock(t, clock.anchor, clock.fixedStart)} />
+    </Section>
   );
 }
 
@@ -228,6 +238,7 @@ export function WorstLane({ name, queue, onAddLane, addDisabled }: { name: strin
             </>
           )}
         </p>
+        <PressureMeter className="mt-1.5" u={calm ? 0 : queuePressure(queue)} level={level} />
       </div>
       {!calm && onAddLane && (
         <button type="button" className={btnSmall} onClick={onAddLane} disabled={addDisabled} title={W.addLaneHint}>
@@ -298,14 +309,14 @@ export function LaneTable({ lanes, states, names, selected, onSelect }: { lanes:
             return (
               <tr key={lane.laneId} className={isSel ? "bg-accent-soft" : ""}>
                 <td className="max-w-0 py-1 pr-2 pl-1">
-                  <button type="button" aria-pressed={isSel} onClick={() => onSelect(lane.laneId)} className={`block w-full truncate text-left text-[13px] hover:text-accent ${isSel ? "text-accent" : "text-fg"}`}>
+                  <button type="button" aria-pressed={isSel} onClick={() => onSelect(lane.laneId)} className={`block w-full truncate text-left text-sm hover:text-accent ${isSel ? "text-accent" : "text-fg"}`}>
                     {names.get(lane.laneId)}
                   </button>
                 </td>
                 <td className="w-[42%] py-1">
                   <div className="flex items-center gap-2">
                     <div className="pressure-bar flex-1" style={pressureStyle(queuePressure(n))} />
-                    <span className={`${num} w-7 text-right text-[13px] ${n > 0 ? pressureText[level] : "text-subtle"}`}>{n}</span>
+                    <span className={`${num} w-7 text-right text-sm ${n > 0 ? pressureText[level] : "text-subtle"}`}>{n}</span>
                   </div>
                 </td>
                 <td className="w-0 py-1 pr-1 pl-1.5 text-right whitespace-nowrap">
@@ -348,23 +359,19 @@ export function ParametersList({ rows }: { rows: ParameterRow[] }) {
 export function ClockDisplay({ time, clock, phase, live = false }: { time: number; clock: ClockInfo; phase?: EventPhase; live?: boolean }) {
   const C = strings.clock;
   return (
-    <div className="flex items-center gap-3">
-      <div className="flex items-baseline gap-2.5" aria-label={C.eventClock}>
-        <span className={`font-mono text-2xl font-semibold tracking-tight text-fg tabular-nums ${live ? "glow-text" : ""}`}>{formatRelativeClock(time, clock.anchor, clock.fixedStart)}</span>
-        <span className="font-mono text-xs text-subtle tabular-nums">{formatWallClock(clock.referenceClock, time, true)}</span>
-      </div>
+    <Readout clock={formatRelativeClock(time, clock.anchor, clock.fixedStart)} secondary={formatWallClock(clock.referenceClock, time, true)} live={live} label={C.eventClock}>
       {phase && (
-        <span className={phase === "departures" ? chipAccent : chip} aria-label={C.phaseLabel} data-phase={phase}>
-          {C.phases[phase]}
+        <span aria-label={C.phaseLabel} data-phase={phase}>
+          <StoryChip tone={phase === "departures" ? "accent" : undefined}>{C.phases[phase]}</StoryChip>
         </span>
       )}
-    </div>
+    </Readout>
   );
 }
 
 export function ManualBadge() {
   return (
-    <span className={`${chip} ml-1 px-1.5 py-0 text-[10px] uppercase`} title={strings.lanes.manualHint}>
+    <span className={`${chip} ml-1 px-1.5 py-0 text-xs uppercase`} title={strings.lanes.manualHint}>
       {strings.lanes.manualBadge}
     </span>
   );
@@ -408,7 +415,7 @@ export function CapacityTable({
               >
                 <td className="max-w-0 py-2 pr-3">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-[13px] font-medium">{names(e.elementId)}</span>
+                    <span className="truncate text-sm font-medium">{names(e.elementId)}</span>
                     <span className={`${chip} shrink-0 px-1.5 py-0`}>
                       <span className={num}>{e.laneCount}</span> {C.lanes.toLowerCase()}
                     </span>
@@ -416,6 +423,7 @@ export function CapacityTable({
                   <div className="mt-1.5 flex items-center gap-2">
                     <div className="pressure-bar flex-1" style={pressureStyle(e.peakUtilisation)} />
                     <span className={`${num} w-9 text-right text-xs ${pressureText[level]}`}>{formatPercent(e.peakUtilisation)}</span>
+                    <span className={`w-16 font-mono text-xs ${pressureText[level]}`}>{levelWord(level)}</span>
                     {over && (
                       <span className={`${chipBad} px-1.5 py-0`} title={C.overHint}>
                         {C.over}

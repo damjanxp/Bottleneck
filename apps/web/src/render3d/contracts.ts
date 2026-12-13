@@ -23,6 +23,8 @@ import type { Snapshot } from "../sim/SimController.ts";
 /** Light or dark scheme for the 3D view (follows the page). */
 export interface Theme3D {
   dark: boolean;
+  /** The night "flow" look (look.ts): dark ground and glass, glowing markings and lanes. */
+  flow?: boolean;
 }
 
 /** Everything the static venue needs: built once per venue (and again when the theme changes). */
@@ -75,6 +77,8 @@ export interface CrowdLayer {
   setLanes(lanes: readonly LaneLayout[]): void;
   /** Enlargement factors (≥ 1) so people and cars stay visible from a far camera, like the 2D minimum pixel size. */
   setViewScale(people: number, cars: number): void;
+  /** How dark it is, 0 (day) to 1 (night): head-light beams on the road. */
+  setNight(level: number): void;
   dispose(): void;
 }
 export type BuildCrowdLayer = (theme: Theme3D) => CrowdLayer;

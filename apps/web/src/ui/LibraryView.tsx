@@ -11,7 +11,8 @@ import { loadScenarioValidator } from "../validation/loadValidator.ts";
 import { downloadText, readPickedFile } from "./browserFiles.ts";
 import { IconMore, InfoTip, QueueLoader } from "./icons.tsx";
 import { ScenarioEditor } from "./ScenarioEditor.tsx";
-import { btn, btnGhost, btnIcon, btnPrimary, cardTitle, chip, chipAccent, kpiLabel, noticeOk, overlay, pageTitle } from "./styles.ts";
+import { Kpi, StoryChip } from "./kit.tsx";
+import { btn, btnGhost, btnIcon, btnPrimary, cardTitle, chip, noticeOk, overlay, pageTitle } from "./styles.ts";
 import type { Library } from "./useLibrary.ts";
 
 const L = strings.library;
@@ -176,28 +177,24 @@ export function LibraryView({ venueId, library, request, onOpen, onCompare }: { 
         </div>
         {(events > 0 || s.seed !== 1 || entry?.savedAt) && (
           <div className="flex flex-wrap gap-1">
-            {events > 0 && <span className={chipAccent}>{L.eventCount(events)}</span>}
+            {events > 0 && <StoryChip tone="accent">{L.eventCount(events)}</StoryChip>}
             {s.seed !== 1 && (
-              <span className={chip}>
+              <StoryChip>
                 {L.seed} {s.seed}
-              </span>
+              </StoryChip>
             )}
             {entry?.savedAt && (
-              <span className={chip}>
+              <StoryChip>
                 {L.savedAt} {entry.savedAt.slice(0, 16).replace("T", " ")}
-              </span>
+              </StoryChip>
             )}
           </div>
         )}
         <dl className="mt-auto flex items-end gap-5">
-          <div>
-            <dt className={kpiLabel}>{L.people}</dt>
-            <dd className="font-display text-xl font-semibold tabular text-fg">{s.attendance.toLocaleString("en-GB")}</dd>
-          </div>
+          <Kpi small label={L.people} value={s.attendance.toLocaleString("en-GB")} />
           {lanes && (
             <div title={L.lanesTitle(lanes.long)}>
-              <dt className={kpiLabel}>{L.lanes}</dt>
-              <dd className="font-display text-xl font-semibold tabular text-fg">{lanes.short}</dd>
+              <Kpi small label={L.lanes} value={lanes.short} />
             </div>
           )}
         </dl>

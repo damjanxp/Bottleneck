@@ -41,7 +41,7 @@ export function Welcome({ actions, onPeak, peakReady }: { actions: WelcomeAction
     );
   const step = (n: number, text: string, button: string, onClick: () => void, disabled = false) => (
     <li className="flex items-start gap-2.5">
-      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-accent/40 bg-accent-soft font-mono text-[10.5px] font-semibold text-accent" aria-hidden="true">
+      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-accent/40 bg-accent-soft font-mono text-xs font-semibold text-accent" aria-hidden="true">
         {n}
       </span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">

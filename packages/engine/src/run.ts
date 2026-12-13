@@ -104,7 +104,8 @@ import { SERVICE_TIME_PRESETS, makeSampler, type Sampler } from "./sampling.ts";
 import { Simulation, TICK_SECONDS as TICK, type EventHandler } from "./simulation.ts";
 import { toLocal } from "./geometry.ts";
 import { buildVenueModel, type LaneElement, type LaneGeometry, type VenueModel } from "./venueModel.ts";
-import { VEHICLE_DEFAULTS, VehicleWorld, defaultPayStationServiceTime, type BarrierLaneLive, type LotLive, type VehicleLayout, type VehicleState } from "./vehicles.ts";
+import { CAR_WIDTH, CarBodies, discIntoBox, planAround, rayIntoBox, type Hit, type Push } from "./carBodies.ts";
+import { CarPhase, VEHICLE_DEFAULTS, VehicleWorld, defaultPayStationServiceTime, type BarrierLaneLive, type LotLive, type VehicleLayout, type VehicleState } from "./vehicles.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Snapshot layout
@@ -549,6 +550,28 @@ const MEET_RADIUS_2 = 4 * 4;
 const CORRECTION_PASSES = 3;
 /** Off the walking grid (car parks), a waypoint within this distance counts as reached (m). */
 const OFF_GRID_REACHED = 0.5;
+/** Car bodies (carBodies.ts, D-083): how far ahead in time a walker looks for a car it would run into (s). */
+const CAR_HORIZON = 2;
+/** Clearance a walker keeps from a car body (m). */
+const CAR_MARGIN = 0.1;
+/** Within this distance (m) of a standing car's side, a walker slides along it instead of walking into it. */
+const CAR_SLIDE = 1.2;
+/** A car slower than this (m/s) is walked around like a parked one; a faster one is waited for or stepped away from. */
+const CAR_MOVING = 0.3;
+/** Someone held up for STUCK_AFTER (squeezing) no longer waits for cars creeping slower than this (m/s): they cross in front. */
+const CAR_CREEP = 1.5;
+/** Passes that push people out of car bodies after the vehicles have moved. */
+const CAR_PUSH_PASSES = 3;
+/** Someone still wedged between cars after those passes moves to the nearest free spot: step (m), rings, directions. */
+const CAR_SPOT_STEP = 0.2;
+const CAR_SPOT_RINGS = 20;
+const CAR_SPOT_DIRS = 16;
+/** Occupants get out and back in by the front doors this far ahead of the stall centre, by the back doors this far behind it (m). */
+const FRONT_DOOR = 0.3;
+const BACK_DOOR = -0.6;
+/** Routes past parked cars in a car park: grid cell (m), and how far (m) the search box reaches beyond both ends. */
+const LOT_PLAN_CELL = 0.1;
+const LOT_PLAN_MARGIN = 8;
 /** Cars yield to people within this distance of a crossing's edge, walking towards it (m, D-083 R5). */
 const YIELD_KERB = 2;
 /** Share of the way a person's facing turns towards the walking direction per tick (D-083). */
@@ -570,6 +593,37 @@ const RANK_FIXED = 3;
 const RANK_SERVICE = 4;
 /** Push directions for two people at exactly the same point (by pair), unit vectors without trigonometry. */
 const SQRT_HALF = Math.sqrt(0.5);
+const CAR_WIDTH_HALF = CAR_WIDTH / 2;
+/** Unit directions for freeSpotNear (16, a fixed order: the axes first). */
+const SPOT_X: number[] = [];
+const SPOT_Y: number[] = [];
+{
+  const c8 = Math.sqrt(0.5);
+  const c16 = Math.sqrt((1 + c8) / 2);
+  const s16 = Math.sqrt((1 - c8) / 2);
+  const base = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+    [c8, c8],
+    [-c8, c8],
+    [-c8, -c8],
+    [c8, -c8],
+    [c16, s16],
+    [s16, c16],
+    [-s16, c16],
+    [-c16, s16],
+    [-c16, -s16],
+    [-s16, -c16],
+    [s16, -c16],
+    [c16, -s16],
+  ];
+  for (const [bx, by] of base) {
+    SPOT_X.push(bx as number);
+    SPOT_Y.push(by as number);
+  }
+}
 const TIE_X = [1, SQRT_HALF, 0, -SQRT_HALF, -1, -SQRT_HALF, 0, SQRT_HALF];
 const TIE_Y = [0, SQRT_HALF, 1, SQRT_HALF, 0, -SQRT_HALF, -1, -SQRT_HALF];
 
@@ -658,6 +712,17 @@ class PedestrianRun implements Run {
   /** People who got out of a car, in the order they did (they are not in `order`). */
   private readonly released: number[] = [];
   private readonly crossingWait: boolean;
+  /** Car bodies as obstacles for people (carBodies.ts), rebuilt after every vehicle tick; null without cars. */
+  private readonly carBodies: CarBodies | null;
+  private readonly carPush: Push = { x: 0, y: 0, depth: 0 };
+  /** True while carBodies holds the cars where they are (false after a restore). */
+  private carBodiesFresh = false;
+  private readonly carHit: Hit = { nx: 0, ny: 0 };
+  private readonly sideNeed = new Float64Array(4);
+  /** Walking routes through car parks per (lot, stall, door, body radius), and the stall footprints per lot (caches, looked up by key only). */
+  private readonly carPaths = new Map<string, Float64Array>();
+  private readonly lotRoutes = new Map<string, Float64Array>();
+  private readonly lotBoxes: (Float64Array | undefined)[] = [];
   // Personal space (crowd.ts): per-tick scratch, rebuilt every tick (nothing here goes into checkpoints).
   private readonly hash: SpatialHash;
   /** 1 if the agent takes part in personal space this tick. */
@@ -1050,6 +1115,7 @@ class PedestrianRun implements Run {
     this.vehicleCount = world?.carCount ?? 0;
     this.vehicleLayout = world?.layout ?? null;
     this.crossingWait = world !== null && world.crossings.length > 0;
+    this.carBodies = world === null ? null : new CarBodies(world.carCount, carLength, { first: CarPhase.ToEntry, last: CarPhase.ToSink, parked: CarPhase.Parked });
     const pedLanes = model.lanes.length;
     this.bank = new LaneBank(
       this.sim,
@@ -1675,14 +1741,14 @@ class PedestrianRun implements Run {
   /** Hook: a car parked carExitDelay seconds ago; its occupants get out at the stall. */
   private releaseCar(car: number): void {
     const a = this.agents;
-    const world = this.world as VehicleWorld;
-    const stall = world.stallPosition(car);
     const first = this.carFirst[car] as number;
     const now = this.sim.now;
     for (let i = first; i < first + (this.carSize[car] as number); i++) {
       if (a.state[i] !== AgentState.Pending) continue;
-      a.x[i] = stall.x;
-      a.y[i] = stall.y;
+      // Out of the car by their door, beside it (carPath).
+      const path = this.carPath(i);
+      a.x[i] = path[0] as number;
+      a.y[i] = path[1] as number;
       a.vx[i] = 0;
       a.vy[i] = 0;
       // Along the aisles to the walking exit (behaviour.ts item 7).
@@ -1787,11 +1853,138 @@ class PedestrianRun implements Run {
     this.waypointTarget(i);
   }
 
-  /** The walking path between person i's car's stall and its lot's walking exit (VehicleWorld.walkPath). */
+  /**
+   * The walking path between person i's car door and its lot's walking exit, as flat local
+   * waypoints [door, beside the car's aisle end, ...VehicleWorld.walkPath without the stall centre,
+   * walking exit]. The driver gets out on the left by the front door, the front passenger on the
+   * right, the others by the back doors; the door point is beside the car body (a body radius and
+   * CAR_MARGIN away), and the person walks along the car to its aisle end before turning onto the
+   * aisle. The leg from the aisle to the walking exit passes rows of parked cars only through the
+   * gaps between stalls (lotRoute). A pure function of (lot, stall, door, radius), cached.
+   */
   private carPath(i: number): Float64Array {
     const w = this.world as VehicleWorld;
-    const car = this.agents.car[i] as number;
-    return w.walkPath(w.lotOfCar(car), w.stallOf(car));
+    const a = this.agents;
+    const car = a.car[i] as number;
+    const lot = w.lotOfCar(car);
+    const stall = w.stallOf(car);
+    const seat = i - (this.carFirst[car] as number);
+    const r = a.radius[i] as number;
+    const key = `${lot}:${stall}:${seat < 4 ? seat : 2 + (seat & 1)}:${r}`;
+    const known = this.carPaths.get(key);
+    if (known !== undefined) return known;
+    const base = w.walkPath(lot, stall);
+    const lm = w.lots[lot] as { stallHx: Float64Array; stallHy: Float64Array };
+    // Heading of the parked car (from the aisle into the stall) and its right-hand side.
+    const hx = lm.stallHx[stall] as number;
+    const hy = lm.stallHy[stall] as number;
+    const hl = w.settings.carLength / 2;
+    const off = CAR_WIDTH_HALF + r + CAR_MARGIN;
+    const along = seat < 2 ? FRONT_DOOR : BACK_DOOR;
+    const cx = base[0] as number;
+    const cy = base[1] as number;
+    // Their own side, unless the neighbouring stall leaves no room there (a car may park in it).
+    let side = (seat & 1) === 1 ? 1 : -1;
+    const boxes = this.stallBoxes(lot);
+    const push = this.carPush;
+    const cramped = (sd: number): boolean => {
+      const px = cx - hy * sd * off + hx * along;
+      const py = cy + hx * sd * off + hy * along;
+      for (let s = 0; s < boxes.length / 4; s++) {
+        if (s !== stall && discIntoBox(px, py, r + CAR_MARGIN, boxes[4 * s] as number, boxes[4 * s + 1] as number, boxes[4 * s + 2] as number, boxes[4 * s + 3] as number, hl, CAR_WIDTH_HALF, push) > 0) return true;
+      }
+      return false;
+    };
+    let doorAlong = along;
+    if (cramped(side)) {
+      if (!cramped(-side)) side = -side;
+      else {
+        // Stalls narrower than a car and a person: out at the back of the car, on its axis.
+        side = 0;
+        doorAlong = -(hl + r + CAR_MARGIN);
+      }
+    }
+    const sx = -hy * side;
+    const sy = hx * side;
+    const pts: number[] = [cx + sx * off + hx * doorAlong, cy + sy * off + hy * doorAlong];
+    const bx = cx + sx * off - hx * (hl + r + CAR_MARGIN);
+    const by = cy + sy * off - hy * (hl + r + CAR_MARGIN);
+    pts.push(bx, by);
+    const n = base.length / 2;
+    let fromX = bx;
+    let fromY = by;
+    for (let k = 1; k < n - 1; k++) {
+      fromX = base[2 * k] as number;
+      fromY = base[2 * k + 1] as number;
+      pts.push(fromX, fromY);
+    }
+    const route = this.lotRoute(lot, fromX, fromY, base[2 * n - 2] as number, base[2 * n - 1] as number, r);
+    for (let k = 0; k < route.length; k++) pts.push(route[k] as number);
+    const path = Float64Array.from(pts);
+    this.carPaths.set(key, path);
+    return path;
+  }
+
+  /**
+   * A walking route from (ax, ay) to (bx, by) in lot `lot` that keeps a body of radius r clear of
+   * every stall's parked-car footprint (carBodies.ts planAround): straight where nothing is in the
+   * way, else through the gaps between stalls, else around the rows. Waypoints after the start,
+   * ending with (bx, by). Cached by its ends and radius.
+   */
+  private lotRoute(lot: number, ax: number, ay: number, bx: number, by: number, r: number): Float64Array {
+    const key = `${lot}:${ax}:${ay}:${bx}:${by}:${r}`;
+    const known = this.lotRoutes.get(key);
+    if (known !== undefined) return known;
+    const w = this.world as VehicleWorld;
+    const boxes = this.stallBoxes(lot);
+    const lm = w.lots[lot] as { stallCount: number; stallX: Float64Array; stallY: Float64Array };
+    const hl = w.settings.carLength / 2;
+    let route = planAround(ax, ay, bx, by, boxes, hl, CAR_WIDTH_HALF, r, LOT_PLAN_CELL, LOT_PLAN_MARGIN);
+    if (route === null) {
+      // No gap near the straight line: search the whole lot (around the ends of the rows).
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let s = 0; s < lm.stallCount; s++) {
+        const x = lm.stallX[s] as number;
+        const y = lm.stallY[s] as number;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      const margin = Math.max(LOT_PLAN_MARGIN, Math.abs(ax - minX), Math.abs(ax - maxX), Math.abs(ay - minY), Math.abs(ay - maxY)) + hl + 2;
+      route = planAround(ax, ay, bx, by, boxes, hl, CAR_WIDTH_HALF, r, LOT_PLAN_CELL * 2.5, margin);
+    }
+    if (route === null) route = Float64Array.of(bx, by);
+    this.lotRoutes.set(key, route);
+    return route;
+  }
+
+  /** The parked-car footprint of every stall of a lot: flat [x, y, hx, hy, ...] (cached). */
+  private stallBoxes(lot: number): Float64Array {
+    let boxes = this.lotBoxes[lot];
+    if (boxes !== undefined) return boxes;
+    const lm = (this.world as VehicleWorld).lots[lot] as { stallCount: number; stallX: Float64Array; stallY: Float64Array; stallHx: Float64Array; stallHy: Float64Array };
+    boxes = new Float64Array(lm.stallCount * 4);
+    for (let s = 0; s < lm.stallCount; s++) {
+      boxes[4 * s] = lm.stallX[s] as number;
+      boxes[4 * s + 1] = lm.stallY[s] as number;
+      boxes[4 * s + 2] = lm.stallHx[s] as number;
+      boxes[4 * s + 3] = lm.stallHy[s] as number;
+    }
+    this.lotBoxes[lot] = boxes;
+    return boxes;
+  }
+
+  /** True if car `car` is person i's own car and i is getting out of or into it at its door. */
+  private atOwnDoor(i: number, car: number): boolean {
+    const a = this.agents;
+    if (a.car[i] !== car) return false;
+    const mode = a.mode[i] as number;
+    const k = a.waypoint[i] as number;
+    return (mode === Mode.ExitCar && k <= 1) || (mode === Mode.ToCar && k <= 0);
   }
 
   /**
@@ -1821,6 +2014,256 @@ class PedestrianRun implements Run {
   /** The vehicle tick, after pedestrian movement. */
   private moveVehicles(): void {
     if (this.world !== null && this.world.step(this.sim.now, this.sim.tick)) this.lastProgress = this.sim.now;
+    this.keepOutOfCars();
+  }
+
+  /**
+   * The hard constraint (carBodies.ts): after the cars have moved, nobody's body overlaps a car
+   * body. Each walking or queuing person (in id order) is pushed out of the car it reaches deepest
+   * into (ties: the lower car id), the shortest way out; if that lands on a cell that is not
+   * walkable (or steps onto a crossing a car stands across), out through the nearest side of the car that does not; up to CAR_PUSH_PASSES times
+   * (out of one car into another). Someone getting out of or into their own car at its door is
+   * not pushed out of it.
+   */
+  private keepOutOfCars(): void {
+    const bodies = this.carBodies;
+    if (bodies === null) return;
+    bodies.build(this.world as VehicleWorld, CAR_HORIZON);
+    // Cars only move in the vehicle tick: the next tick's steering uses this lookup.
+    this.carBodiesFresh = true;
+    if (bodies.size === 0) return;
+    const a = this.agents;
+    const cars = (this.world as VehicleWorld).cars;
+    const hl = bodies.halfLength;
+    const hw = bodies.halfWidth;
+    const push = this.carPush;
+    for (let k = 0; k < this.activeCount; k++) {
+      const i = this.active[k] as number;
+      const st = a.state[i] as number;
+      if (st !== AgentState.Walking && st !== AgentState.Queuing) continue;
+      const r = a.radius[i] as number;
+      const mode = a.mode[i] as number;
+      const onGrid = mode !== Mode.ExitCar && mode !== Mode.ToCar;
+      if (!bodies.maybeNear(a.x[i] as number, a.y[i] as number)) continue;
+      let clear = false;
+      for (let pass = 0; pass < CAR_PUSH_PASSES; pass++) {
+        const x = a.x[i] as number;
+        const y = a.y[i] as number;
+        const n = bodies.query(x, y, r);
+        let best = -1;
+        let depth = 0;
+        let ox = 0;
+        let oy = 0;
+        for (let q = 0; q < n; q++) {
+          const c = bodies.near[q] as number;
+          if (this.atOwnDoor(i, c)) continue;
+          const d = discIntoBox(x, y, r, cars.x[c] as number, cars.y[c] as number, cars.hx[c] as number, cars.hy[c] as number, hl, hw, push);
+          if (d > depth) {
+            depth = d;
+            best = c;
+            ox = push.x;
+            oy = push.y;
+          }
+        }
+        if (best < 0) {
+          clear = true;
+          break;
+        }
+        let nx = x + ox * (depth + 1e-3);
+        let ny = y + oy * (depth + 1e-3);
+        if (onGrid && !this.canStand(x, y, nx, ny)) {
+          // Out through the nearest side of the car that leads onto walkable ground.
+          const cx = cars.x[best] as number;
+          const cy = cars.y[best] as number;
+          const hx = cars.hx[best] as number;
+          const hy = cars.hy[best] as number;
+          const al = (x - cx) * hx + (y - cy) * hy;
+          const sd = -(x - cx) * hy + (y - cy) * hx;
+          const need = this.sideNeed;
+          need[0] = hl + r - al;
+          need[1] = hl + r + al;
+          need[2] = hw + r - sd;
+          need[3] = hw + r + sd;
+          let found = false;
+          for (let tries = 0; tries < 4 && !found; tries++) {
+            let m = -1;
+            for (let s = 0; s < 4; s++) if ((need[s] as number) >= 0 && (m < 0 || (need[s] as number) < (need[m] as number))) m = s;
+            if (m < 0) break;
+            const dist = (need[m] as number) + 1e-3;
+            need[m] = -1;
+            const dx = m === 0 ? hx : m === 1 ? -hx : m === 2 ? -hy : hy;
+            const dy = m === 0 ? hy : m === 1 ? -hy : m === 2 ? hx : -hx;
+            const tx = x + dx * dist;
+            const ty = y + dy * dist;
+            if (this.canStand(x, y, tx, ty)) {
+              nx = tx;
+              ny = ty;
+              found = true;
+            }
+          }
+          if (!found) break;
+        }
+        a.x[i] = nx;
+        a.y[i] = ny;
+      }
+      // Still inside a car (wedged between two): the nearest free spot around, if any.
+      if (!clear && this.deepestCar(i, a.x[i] as number, a.y[i] as number) >= 0) this.freeSpotNear(i, onGrid);
+    }
+  }
+
+  /** The car (not i's own at its door) that a body of person i at (x, y) overlaps deepest; −1 if none. */
+  private deepestCar(i: number, x: number, y: number): number {
+    const bodies = this.carBodies as CarBodies;
+    const cars = (this.world as VehicleWorld).cars;
+    const r = this.agents.radius[i] as number;
+    const n = bodies.query(x, y, r);
+    let best = -1;
+    let depth = 0;
+    for (let q = 0; q < n; q++) {
+      const c = bodies.near[q] as number;
+      if (this.atOwnDoor(i, c) || !bodies.onGround(c)) continue;
+      const d = discIntoBox(x, y, r, cars.x[c] as number, cars.y[c] as number, cars.hx[c] as number, cars.hy[c] as number, bodies.halfLength, bodies.halfWidth, this.carPush);
+      if (d > depth) {
+        depth = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Moves person i to the nearest spot clear of every car body (and walkable, on the grid): rings of
+   * CAR_SPOT_STEP around them, CAR_SPOT_DIRS directions each, in a fixed order, up to CAR_SPOT_RINGS.
+   */
+  private freeSpotNear(i: number, onGrid: boolean): void {
+    const a = this.agents;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    for (let ring = 1; ring <= CAR_SPOT_RINGS; ring++) {
+      const d = ring * CAR_SPOT_STEP;
+      for (let k = 0; k < CAR_SPOT_DIRS; k++) {
+        const tx = x + (SPOT_X[k] as number) * d;
+        const ty = y + (SPOT_Y[k] as number) * d;
+        if (onGrid && !this.canStand(x, y, tx, ty)) continue;
+        if (this.deepestCar(i, tx, ty) >= 0) continue;
+        a.x[i] = tx;
+        a.y[i] = ty;
+        return;
+      }
+    }
+  }
+
+  /**
+   * Bends person i's intended direction (steerX, steerY, length at most 1, at `speed`) around car
+   * bodies (carBodies.ts): finds the car it would touch first within CAR_HORIZON (its body grown by
+   * the person's radius and CAR_MARGIN, in the car's frame of motion). A standing or parked car is
+   * walked around: once within CAR_SLIDE of it the step slides along the side it would hit (head-on:
+   * along it the way (ux, uy) leads, else towards the nearer end); a standing car beyond `until` metres (the walker's
+   * waypoint) does not matter. A moving car is waited for if it will pass without
+   * touching someone who stands still, otherwise the person steps aside, away from the car's line.
+   * Someone held up for a while (squeezing, updateStuck) crosses in front of cars that only creep
+   * (a queue): the push-out after the vehicle tick still keeps them out of the bodies.
+   */
+  private steerCars(i: number, ux: number, uy: number, speed: number, until: number): void {
+    const bodies = this.carBodies as CarBodies;
+    let dx = this.steerX;
+    let dy = this.steerY;
+    const dl = Math.sqrt(dx * dx + dy * dy);
+    if (dl < 1e-9 || speed < 0.05) return;
+    const a = this.agents;
+    const x = a.x[i] as number;
+    const y = a.y[i] as number;
+    if (!bodies.maybeNear(x, y)) return;
+    const r = a.radius[i] as number;
+    const look = speed * CAR_HORIZON + r + CAR_MARGIN;
+    const n = bodies.query(x, y, look);
+    if (n === 0) return;
+    const cars = (this.world as VehicleWorld).cars;
+    // Moving cars are given a margin; standing ones are only not walked into.
+    const gl = bodies.halfLength + r + CAR_MARGIN;
+    const gw = bodies.halfWidth + r + CAR_MARGIN;
+    const sl = bodies.halfLength + r;
+    const sw = bodies.halfWidth + r;
+    const vx = dx * speed;
+    const vy = dy * speed;
+    const hit = this.carHit;
+    // In the car park the walk is planned around the person's own parked car (carPath).
+    const mode = a.mode[i] as number;
+    const own = mode === Mode.ExitCar || mode === Mode.ToCar ? (a.car[i] as number) : -1;
+    const impatient = (a.stuck[i] as number) < 0;
+    let best = -1;
+    let bestT = Infinity;
+    let bnx = 0;
+    let bny = 0;
+    for (let q = 0; q < n; q++) {
+      const c = bodies.near[q] as number;
+      if (c === own || !bodies.onGround(c)) continue;
+      // Too far apart to meet within CAR_HORIZON: no ray needed.
+      const ddx = (cars.x[c] as number) - x;
+      const ddy = (cars.y[c] as number) - y;
+      const far = look + bodies.reach + CAR_HORIZON * ((cars.vx[c] as number) < 0 ? -(cars.vx[c] as number) : (cars.vx[c] as number)) + CAR_HORIZON * ((cars.vy[c] as number) < 0 ? -(cars.vy[c] as number) : (cars.vy[c] as number));
+      if (ddx * ddx + ddy * ddy > far * far) continue;
+      // A parked car keeps the velocity of its last manoeuvre in vehicles.ts: it stands.
+      const still = bodies.parked[c] === 1;
+      const cvx = still ? 0 : (cars.vx[c] as number);
+      const cvy = still ? 0 : (cars.vy[c] as number);
+      const v2 = cvx * cvx + cvy * cvy;
+      const moving = v2 >= CAR_MOVING * CAR_MOVING;
+      if (impatient && moving && v2 < CAR_CREEP * CAR_CREEP) continue;
+      const t = rayIntoBox(x, y, vx - cvx, vy - cvy, cars.x[c] as number, cars.y[c] as number, cars.hx[c] as number, cars.hy[c] as number, moving ? gl : sl, moving ? gw : sw, CAR_HORIZON, hit);
+      // Already touching a standing car: the push-out after the vehicle tick deals with it.
+      if (t === 0 && !moving) continue;
+      if (t < bestT) {
+        bestT = t;
+        best = c;
+        bnx = hit.nx;
+        bny = hit.ny;
+      }
+    }
+    if (best < 0) return;
+    const cvx = bodies.parked[best] === 1 ? 0 : (cars.vx[best] as number);
+    const cvy = bodies.parked[best] === 1 ? 0 : (cars.vy[best] as number);
+    const cx = cars.x[best] as number;
+    const cy = cars.y[best] as number;
+    if (cvx * cvx + cvy * cvy < CAR_MOVING * CAR_MOVING) {
+      // Standing: slide along it once close, unless the person stops short of it.
+      const contact = bestT * speed * dl;
+      if (contact > CAR_SLIDE || contact >= until) return;
+      const into = dx * bnx + dy * bny;
+      if (into >= 0) return;
+      let tx = dx - into * bnx;
+      let ty = dy - into * bny;
+      let tl = Math.sqrt(tx * tx + ty * ty);
+      if (tl < 0.3 * dl) {
+        // Head-on into the side: along it the way the person is heading ((ux, uy), before any
+        // steering), else towards the end nearer to where they are.
+        const ex = -bny;
+        const ey = bnx;
+        const want = ux * ex + uy * ey;
+        const rel = (x - cx) * ex + (y - cy) * ey;
+        const s = want > 0.05 ? 1 : want < -0.05 ? -1 : rel > 1e-6 ? 1 : rel < -1e-6 ? -1 : (i & 1) === 1 ? 1 : -1;
+        tx = ex * s;
+        ty = ey * s;
+        tl = 1;
+      }
+      this.steerX = (tx / tl) * dl;
+      this.steerY = (ty / tl) * dl;
+      return;
+    }
+    // Moving: wait if standing still is safe, else step aside.
+    const hx = cars.hx[best] as number;
+    const hy = cars.hy[best] as number;
+    if (rayIntoBox(x, y, -cvx, -cvy, cx, cy, hx, hy, gl, gw, CAR_HORIZON, hit) === Infinity) {
+      this.steerX = 0;
+      this.steerY = 0;
+      return;
+    }
+    const lat = -(x - cx) * hy + (y - cy) * hx;
+    const s = lat > 1e-6 ? 1 : lat < -1e-6 ? -1 : (i & 1) === 1 ? 1 : -1;
+    dx = -hy * s;
+    dy = hx * s;
+    this.steerX = dx;
+    this.steerY = dy;
   }
 
   /** True if a step from (x0, y0) to (x1, y1) walks onto a crossing that a stopped car stands across. */
@@ -2156,6 +2599,11 @@ class PedestrianRun implements Run {
     let walkedSomewhere = false;
     this.behaviourTick();
     this.beginPersonalSpace();
+    // Car bodies as the last vehicle tick left them (built by keepOutOfCars, or now after a restore).
+    if (this.carBodies !== null && !this.carBodiesFresh) {
+      this.carBodies.build(this.world as VehicleWorld, CAR_HORIZON);
+      this.carBodiesFresh = true;
+    }
     for (let k = 0; k < this.activeCount; k++) {
       const i = this.active[k] as number;
       const state = a.state[i] as number;
@@ -2872,6 +3320,11 @@ class PedestrianRun implements Run {
    * so counter-flows form lanes by themselves. Bodies already overlapping are pushed apart.
    */
   private steer(i: number, ux: number, uy: number, speed: number): void {
+    this.steerPeople(i, ux, uy, speed);
+    if (this.carBodies !== null && this.carBodies.size > 0) this.steerCars(i, ux, uy, speed, Infinity);
+  }
+
+  private steerPeople(i: number, ux: number, uy: number, speed: number): void {
     const a = this.agents;
     this.steerX = ux;
     this.steerY = uy;
@@ -3417,9 +3870,19 @@ class PedestrianRun implements Run {
     const step = speed * TICK_SECONDS;
     // Within a body's width of a waypoint counts as there (and steps onto it): two people heading
     // for the same point are kept apart by personal space and could otherwise never both reach it.
-    const there = step >= len - OFF_GRID_REACHED;
-    const nx = there ? tx : x + (dx * step) / len;
-    const ny = there ? ty : y + (dy * step) / len;
+    let there = step >= len - OFF_GRID_REACHED;
+    const ux = len > 1e-9 ? dx / len : 0;
+    const uy = len > 1e-9 ? dy / len : 0;
+    // Around cars (D-083); other people are kept apart by the correction passes only, as before.
+    if (!there) this.want[i] = step;
+    this.steerX = ux;
+    this.steerY = uy;
+    if (this.carBodies !== null && this.carBodies.size > 0) this.steerCars(i, ux, uy, speed, len);
+    const sx = this.steerX;
+    const sy = this.steerY;
+    if (there && (sx !== ux || sy !== uy)) there = false;
+    const nx = there ? tx : x + sx * step;
+    const ny = there ? ty : y + sy * step;
     a.vx[i] = (nx - x) / TICK_SECONDS;
     a.vy[i] = (ny - y) / TICK_SECONDS;
     a.x[i] = nx;
@@ -3989,6 +4452,7 @@ class PedestrianRun implements Run {
 
   /** Overwrites this freshly created run's state with a checkpoint taken from a run of the same venue and scenario. */
   restore(cp: RunCheckpoint): void {
+    this.carBodiesFresh = false;
     if (cp.version !== 1 || cp.seed !== this.seed || cp.agentCount !== this.agentCount || cp.laneCount !== this.model.lanes.length) {
       throw new RangeError("The checkpoint was taken from a different venue or scenario");
     }

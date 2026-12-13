@@ -170,6 +170,12 @@ export function buildObstacles(obstacles: readonly Obstacle[], site: SiteMap, pa
         roughness: f === "glass" ? 0.3 : f === "metal" ? 0.5 : 0.85,
         metalness: f === "glass" ? 0.25 : f === "metal" ? 0.3 : 0,
       });
+      // Flow: every façade reads as dark glass (the windows still light up).
+      if (pal.flow) {
+        m.color.setHex(pal.buildingWall);
+        m.roughness = 0.28;
+        m.metalness = 0.45;
+      }
       facadeMats.set(f, m);
       facadeSinks.set(f, new UvSink());
       batch.define(m, { castShadow: true, receiveShadow: true, uv: true, name: `building-walls-${f}` });
@@ -185,18 +191,19 @@ export function buildObstacles(obstacles: readonly Obstacle[], site: SiteMap, pa
   if (anyBuilding) {
     const s = shopfrontTextures();
     shopMat = new THREE.MeshStandardMaterial({ map: s.map, emissiveMap: s.emissive, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0, roughness: 0.4, metalness: 0.15 });
+    if (pal.flow) shopMat.color.setHex(0x3a4660);
     batch.define(shopMat, { castShadow: true, receiveShadow: true, uv: true, name: "building-ground-floors" });
-    roofMat = matte(0xffffff, 0, { map: roofTexture(), color: new THREE.Color(pal.roof).lerp(new THREE.Color(0x9aa0a8), 0.35) });
+    roofMat = matte(0xffffff, 0, { map: roofTexture(), color: pal.flow ? new THREE.Color(pal.roof) : new THREE.Color(pal.roof).lerp(new THREE.Color(0x9aa0a8), 0.35) });
     batch.define(roofMat, { castShadow: true, receiveShadow: true, uv: true, name: "building-roofs" });
-    copingMat = matte(0xd9d6cf, 0, { roughness: 0.7 });
+    copingMat = matte(pal.flow ? 0x2a3550 : 0xd9d6cf, 0, { roughness: 0.7 });
     batch.define(copingMat, { castShadow: true, receiveShadow: true, name: "building-copings" });
   }
   let wallMat: THREE.MeshStandardMaterial | null = null;
   let wallTopMat: THREE.MeshStandardMaterial | null = null;
   const wallSink = new UvSink();
   if (anyWall) {
-    wallMat = matte(0xffffff, 0, { map: concreteTexture(), color: new THREE.Color(pal.wallBlock).lerp(new THREE.Color(0xd8d4cc), 0.55) });
-    wallTopMat = matte(0xcfcac0);
+    wallMat = matte(0xffffff, 0, { map: concreteTexture(), color: pal.flow ? new THREE.Color(pal.wallBlock) : new THREE.Color(pal.wallBlock).lerp(new THREE.Color(0xd8d4cc), 0.55) });
+    wallTopMat = matte(pal.flow ? 0x34405a : 0xcfcac0);
     batch.define(wallMat, { castShadow: true, receiveShadow: true, uv: true, name: "wall-walls" });
     batch.define(wallTopMat, { castShadow: true, receiveShadow: true, name: "wall-roofs" });
   }
@@ -351,6 +358,7 @@ export function buildObstacles(obstacles: readonly Obstacle[], site: SiteMap, pa
         if (!hallRoofMat) {
           const t = hallRoofTextures();
           hallRoofMat = new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emissive, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0, roughness: 0.45, metalness: 0.35 });
+          if (pal.flow) hallRoofMat.color.setHex(0x1c2538);
           batch.define(hallRoofMat, { castShadow: true, receiveShadow: true, uv: true, name: "hall-roofs" });
         }
         batch.add(hallRoofMat, roof);

@@ -6,6 +6,10 @@
  * Lane status is shown by colour AND shape (as in 2D): open = green arm/beam/screen; not open yet
  * = grey, with a bar across the queue entrance; failed = orange-red with a red X over the lane and
  * on its floor. The selected lane gets a highlighted floor.
+ *
+ * In the flow look (D-083 R8) each queue corridor is also lit from the floor by its pressure: the
+ * queue against the lane's capacity on the landing page's ramp (cyan flowing … pink jammed); a lane
+ * not open yet is dim, a failed one pink.
  */
 
 import * as THREE from "three";
@@ -13,6 +17,7 @@ import type { LaneLayout, LaneLive } from "@bottleneck/engine";
 import type { Venue } from "@bottleneck/schema";
 import { Batcher, TriangleSink, boxAt, flatQuad, ribbon, yawOf, type Pt } from "./geometry.ts";
 import { LAYER, matte, type Palette3D } from "./style.ts";
+import { FLOW } from "../look.ts";
 
 /** Clicks within this distance (metres) of a lane's queue segment select it (like the 2D view). */
 export const LANE_PICK_METRES = 2;
@@ -315,6 +320,31 @@ export function buildLanes(venue: Venue, lanes: readonly LaneLayout[], pal: Pale
   selection.renderOrder = 1;
   group.add(selection);
 
+  // ---- Flow: pressure light on each corridor's floor (additive, one instanced mesh).
+  let pressure: THREE.InstancedMesh | null = null;
+  if (pal.flow && frames.length > 0) {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const tex = corridorGlowTexture();
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    pressure = new THREE.InstancedMesh(geo, mat, frames.length);
+    pressure.name = "lane-pressure";
+    pressure.renderOrder = 2;
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    frames.forEach((f, i) => {
+      const len = Math.hypot(f.s.x - f.tail.x, f.s.y - f.tail.y) + 0.8;
+      const mid = { x: (f.s.x + f.tail.x) / 2, y: (f.s.y + f.tail.y) / 2 };
+      q.setFromAxisAngle(up, yawOf(f.u.x, f.u.y));
+      m4.compose(new THREE.Vector3(mid.x, LAYER.selection, mid.y), q, new THREE.Vector3(len, 1, 2 * f.half));
+      (pressure as THREE.InstancedMesh).setMatrixAt(i, m4);
+    });
+    pressure.computeBoundingSphere();
+    group.add(pressure);
+  }
+  const ramp = FLOW.ramp.map((c) => new THREE.Color(c));
+
   let states = new Map<number, LaneLive>();
   const color = new THREE.Color();
   const apply = () => {
@@ -328,7 +358,16 @@ export function buildLanes(venue: Venue, lanes: readonly LaneLayout[], pal: Pale
       place(blockers, i, f.tail, F + 0.86, yaw, !open && !failed ? new THREE.Vector3(1, 1, 2 * f.half) : zero);
       blockers.setColorAt(i, color.setHex(pal.armClosed));
       place(crosses, i, f.s, F, yaw, failed ? one : zero);
+      if (pressure) {
+        const cap = Math.max(1, lanes[i]?.capacity ?? 1);
+        const u = (live?.queueLength ?? 0) / cap;
+        if (failed) color.setHex(FLOW.ramp[4]).multiplyScalar(0.7);
+        else if (!open) color.setRGB(0.08, 0.1, 0.14);
+        else pressureColor(u, ramp, color).multiplyScalar(0.45 + 0.75 * Math.min(1, u));
+        pressure.setColorAt(i, color);
+      }
     });
+    if (pressure?.instanceColor) pressure.instanceColor.needsUpdate = true;
     for (const p of statusParts) if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true;
     blockers.instanceMatrix.needsUpdate = true;
     if (blockers.instanceColor) blockers.instanceColor.needsUpdate = true;
@@ -370,4 +409,37 @@ export function buildLanes(venue: Venue, lanes: readonly LaneLayout[], pal: Pale
       return best ? best.laneId : null;
     },
   };
+}
+
+/** Colour on the pressure ramp for a queue at `u` of its lane's capacity (0 empty, 1 full). */
+export function pressureColor(u: number, ramp: readonly THREE.Color[], out: THREE.Color): THREE.Color {
+  const t = Math.max(0, Math.min(1, u)) * (ramp.length - 1);
+  const i = Math.min(ramp.length - 2, Math.floor(t));
+  return out.copy(ramp[i] as THREE.Color).lerp(ramp[i + 1] as THREE.Color, t - i);
+}
+
+/** Soft light across a corridor (bright in the middle, fading at the ropes and the two ends). */
+function corridorGlowTexture(): THREE.DataTexture {
+  const W = 16;
+  const H = 32;
+  const data = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++) {
+    const v = (j + 0.5) / H;
+    const across = Math.sin(Math.PI * v) ** 1.5;
+    for (let i = 0; i < W; i++) {
+      const u = (i + 0.5) / W;
+      const along = Math.min(1, u * 6, (1 - u) * 6);
+      const a = Math.round(255 * across * along * 0.8);
+      const o = (j * W + i) * 4;
+      data[o] = a;
+      data[o + 1] = a;
+      data[o + 2] = a;
+      data[o + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
 }
