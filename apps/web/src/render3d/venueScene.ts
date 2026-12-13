@@ -275,6 +275,7 @@ export const buildVenueScene: BuildVenueScene = (input) => {
     setBarrierStates: (states) => vehicles?.setBarrierStates(states),
     setSelectedLane: (laneId) => laneParts.setSelected(laneId),
     pickLane: (ray) => laneParts.pick(ray),
+    setDetail: (full) => city.setDetail(full),
     tick: (dt, playing = false) => {
       const barriers = vehicles?.tick(dt) ?? false;
       // Street traffic moves only while the simulation plays (a paused view stays still).

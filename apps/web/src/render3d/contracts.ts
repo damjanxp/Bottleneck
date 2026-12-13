@@ -55,6 +55,8 @@ export interface VenueScene {
   pickLane(ray: THREE.Ray): number | null;
   /** Animates moving parts (barrier arms, and the city's traffic while `playing`); `dt` in real seconds. Returns true while something is still moving. */
   tick(dt: number, playing?: boolean): boolean;
+  /** Full detail in the city round the venue, or only its streets and buildings (low quality). */
+  setDetail(full: boolean): void;
   dispose(): void;
 }
 export type BuildVenueScene = (input: VenueInput) => VenueScene;

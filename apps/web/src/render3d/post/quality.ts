@@ -26,12 +26,14 @@ export interface QualitySettings {
   /** Shadow map size for a large venue, and the PCF blur radius (texels). */
   shadowMapSize: number;
   shadowRadius: number;
+  /** The city round the venue in full (parked and moving cars, lamp pools, trees); off keeps its streets and buildings. */
+  cityDetail: boolean;
 }
 
 export const QUALITY: Readonly<Record<Quality, Readonly<QualitySettings>>> = {
-  high: { pixelRatioCap: 2, post: true, msaa: 4, ao: true, aoSamples: 16, aoScale: 0.5, aoDenoiseSamples: 16, bloom: true, bloomScale: 1, shadowMapSize: 4096, shadowRadius: 3 },
-  medium: { pixelRatioCap: 1, post: true, msaa: 0, ao: true, aoSamples: 6, aoScale: 0.35, aoDenoiseSamples: 4, bloom: true, bloomScale: 0.5, shadowMapSize: 2048, shadowRadius: 2.5 },
-  low: { pixelRatioCap: 1, post: false, msaa: 0, ao: false, aoSamples: 0, aoScale: 0.5, aoDenoiseSamples: 0, bloom: false, bloomScale: 0.5, shadowMapSize: 1024, shadowRadius: 1.5 },
+  high: { pixelRatioCap: 2, post: true, msaa: 4, ao: true, aoSamples: 16, aoScale: 0.5, aoDenoiseSamples: 16, bloom: true, bloomScale: 1, shadowMapSize: 4096, shadowRadius: 3, cityDetail: true },
+  medium: { pixelRatioCap: 1, post: true, msaa: 0, ao: true, aoSamples: 6, aoScale: 0.35, aoDenoiseSamples: 4, bloom: true, bloomScale: 0.5, shadowMapSize: 2048, shadowRadius: 2.5, cityDetail: true },
+  low: { pixelRatioCap: 1, post: false, msaa: 0, ao: false, aoSamples: 0, aoScale: 0.5, aoDenoiseSamples: 0, bloom: false, bloomScale: 0.5, shadowMapSize: 1024, shadowRadius: 1.5, cityDetail: false },
 };
 
 export function lowerQuality(q: Quality): Quality {

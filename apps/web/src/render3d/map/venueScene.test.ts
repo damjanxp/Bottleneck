@@ -135,6 +135,22 @@ describe("3D venue scene", () => {
     expect(b.minY).toBeGreaterThan(-100); // the boulevard runs from y = −100
   });
 
+  it("the city round the venue: its own meshes, and low quality hides its cars and trees", () => {
+    const vs = buildVenueScene(input);
+    const names = vs.group.children.map((o) => o.name);
+    expect(names.some((n) => n.startsWith("city-building-walls-"))).toBe(true);
+    expect(names).toContain("city-streets");
+    const parked = vs.group.children.filter((o) => o.name.startsWith("city-parked-"));
+    expect(parked.length).toBeGreaterThan(0);
+    vs.setDetail(false);
+    expect(parked.every((o) => !o.visible)).toBe(true);
+    expect(vs.group.getObjectByName("city-streets")?.visible).toBe(true);
+    expect(vs.tick(0.1, true)).toBe(false);
+    vs.setDetail(true);
+    expect(parked.every((o) => o.visible)).toBe(true);
+    vs.dispose();
+  });
+
   it("an obstacle with height 12 is drawn 12 m tall", () => {
     const venue: Venue = { ...concert.venue, obstacles: [{ id: "tall", name: "Hall", polygon: { outer: [{ x: 100, y: 10 }, { x: 120, y: 10 }, { x: 120, y: 30 }, { x: 100, y: 30 }] }, height: 12 }] };
     const vs = buildVenueScene({ ...input, venue });

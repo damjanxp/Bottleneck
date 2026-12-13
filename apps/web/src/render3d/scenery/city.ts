@@ -656,6 +656,8 @@ export interface CityParts {
   setNight(level: number): void;
   /** Moves the traffic; true while anything moved. */
   tick(dt: number): boolean;
+  /** Full detail, or only streets and buildings (cars, lamp pools and trees hidden, traffic stopped). */
+  setDetail(full: boolean): void;
 }
 
 const carYaw = (dx: number, dy: number) => Math.atan2(dx, dy);
@@ -852,6 +854,7 @@ export function buildCity(plan: CityPlan, pal: Palette3D, site: SiteMap, batch: 
     }
   };
   place();
+  let detail = true;
 
   return {
     setNight(level) {
@@ -860,11 +863,18 @@ export function buildCity(plan: CityPlan, pal: Palette3D, site: SiteMap, batch: 
       lightMat.color.setScalar(0.35 + 1.5 * n);
       if (poolMat && pools) {
         poolMat.opacity = 0.3 * n;
-        pools.visible = n > 0.02;
+        pools.visible = detail && n > 0.02;
       }
     },
+    setDetail(full) {
+      detail = full;
+      group.traverse((o) => {
+        if (/^city-(parked|traffic|trees)/.test(o.name)) o.visible = full;
+      });
+      if (pools) pools.visible = full && (poolMat?.opacity ?? 0) > 0.006;
+    },
     tick(dt) {
-      if (!(dt > 0) || moving.length === 0) return false;
+      if (!detail || !(dt > 0) || moving.length === 0) return false;
       stepTraffic(plan, traffic, dt);
       place();
       return true;
