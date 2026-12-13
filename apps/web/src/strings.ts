@@ -170,6 +170,13 @@ export const strings = {
     notArrived: "not arrived",
   },
   levels: ["flowing", "busy", "filling", "queueing", "jammed"],
+  /** The OpenStreetMap import report in the venue editor (D-083 R10). */
+  osmReport: {
+    title: "Import report",
+    show: "Show on map",
+    hide: "Hide",
+    heading: { imported: "Imported", approximated: "Approximated", skipped: "Skipped" },
+  },
   crowd: {
     heading: "Crowd comfort",
     hint: "Time spent at each walkway level of service (A free flow to F crammed), summed over all grid cells. E or worse means under 1.4 m² per person.",

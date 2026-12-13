@@ -1,15 +1,13 @@
 import type { Point } from "@bottleneck/schema";
 import type { ReportItem, ReportKind } from "../editor/osmDetail.ts";
+import { strings } from "../strings.ts";
 import { btnSmall } from "./styles.ts";
 import { IconChevron } from "./icons.tsx";
+import { StoryChip } from "./kit.tsx";
 
 /** What the OpenStreetMap import did, per group, with a button that shows the group on the map (D-083 R10 item 14). */
-const TEXT = {
-  title: "Import report",
-  show: "Show on map",
-  hide: "Hide",
-  heading: { imported: "Imported", approximated: "Approximated", skipped: "Skipped" } satisfies Record<ReportKind, string>,
-};
+const TEXT = strings.osmReport;
+const TONE = { imported: "accent", approximated: "warn", skipped: "bad" } as const satisfies Record<ReportKind, "accent" | "warn" | "bad">;
 
 const GROUPS: ReportKind[] = ["imported", "approximated", "skipped"];
 
@@ -27,7 +25,11 @@ export function OsmReportPanel({ items, shown, onShow }: { items: ReportItem[]; 
           if (rows.length === 0) return null;
           return (
             <section key={kind} aria-label={TEXT.heading[kind]}>
-              <h4 className="eyebrow mb-1">{TEXT.heading[kind]}</h4>
+              <h4 className="mb-1.5">
+                <StoryChip tone={TONE[kind]}>
+                  {TEXT.heading[kind]} · {rows.reduce((n, r) => n + r.count, 0)}
+                </StoryChip>
+              </h4>
               <ul className="flex flex-col gap-1.5">
                 {rows.map((i) => (
                   <li key={i.id} className="flex flex-col gap-0.5" data-testid={`osm-report-${i.id}`}>
