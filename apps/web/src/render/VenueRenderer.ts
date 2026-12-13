@@ -454,6 +454,8 @@ export class VenueRenderer {
     };
     for (const a of L.aisles) line(a.points, 6, d ? C.aisleDark : C.aisle);
     for (const r of L.roads) line(r.points, roadWidth(r, L.laneWidth), r.publicRoad ? (d ? C.publicRoadDark : C.publicRoad) : d ? C.roadDark : C.road);
+    // Barrier approaches wider than their road (D-083 R5): cars queue there, so pave it.
+    for (const a of L.approaches ?? []) line(a.points, a.width, d ? C.roadDark : C.road);
     for (const r of L.roads) {
       if (r.direction === "twoWay") {
         for (const [x1, y1, x2, y2] of dashSegments(r.points, 3, 3)) g.moveTo(x1, y1).lineTo(x2, y2);

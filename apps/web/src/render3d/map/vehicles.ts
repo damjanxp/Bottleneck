@@ -102,6 +102,8 @@ export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, 
   const roads = new TriangleSink();
   const publicRoads = new TriangleSink();
   for (const r of L.roads) ribbon(r.points, roadWidth(r, L.laneWidth), r.publicRoad ? LAYER.publicRoad : LAYER.road, false, r.publicRoad ? publicRoads : roads);
+  // Barrier approaches wider than their road (D-083 R5): cars queue there, so pave it.
+  for (const a of L.approaches ?? []) ribbon(a.points, a.width, LAYER.road, false, roads);
   batch.add(roadMat, roads);
   batch.add(publicMat, publicRoads);
 
