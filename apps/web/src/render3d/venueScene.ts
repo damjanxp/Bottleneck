@@ -32,13 +32,15 @@ import { buildObstacles } from "./scenery/buildings.ts";
 import { buildEdgeLines } from "./scenery/edges.ts";
 import { buildEvent, planEntrances, planStaff, planStages, planStands, type EventPlan } from "./scenery/event.ts";
 import { buildFurniture, planFurniture, type FurniturePlan } from "./scenery/furniture.ts";
+import { buildCity, onCity, planCity, planParkland, type CityPlan } from "./scenery/city.ts";
 import { buildGround } from "./scenery/ground.ts";
 import { hashString } from "./scenery/hash.ts";
 import { LabelFaces } from "./scenery/labels.ts";
 import { buildNature, planNature, type NaturePlan } from "./scenery/nature.ts";
 import { ColorSink, glowLevel, glowMaterial, propMaterial } from "./scenery/props.ts";
-import { SiteMap, Spacing } from "./scenery/site.ts";
+import { SiteMap, Spacing, inPolygon } from "./scenery/site.ts";
 import { asphaltTextures, pavingTextures } from "./scenery/textures.ts";
+import { dashSegments, roadWidth } from "../render/vehicleGeometry.ts";
 
 /** Ground beyond the venue on every side (metres, at least). */
 const GROUND_MARGIN = 250;
@@ -71,6 +73,38 @@ export interface SceneryPlan {
   nature: NaturePlan;
   furniture: FurniturePlan;
   event: EventPlan;
+  city: CityPlan;
+}
+
+/** The box of everything the venue draws: its bounds and every road. */
+export function usedBox(input: Parameters<BuildVenueScene>[0]): { minX: number; minY: number; maxX: number; maxY: number } {
+  const bounds = venueBounds(input);
+  const all = new Bounds2();
+  all.add({ x: bounds.minX, y: bounds.minY });
+  all.add({ x: bounds.maxX, y: bounds.maxY });
+  for (const r of input.vehicleLayout?.roads ?? input.venue.roads ?? []) all.addAll(r.points);
+  return all.value();
+}
+
+/** Road ends on the edge of the used box, pointing outwards: the city's streets continue them. */
+function roadEnds(input: Parameters<BuildVenueScene>[0], box: ReturnType<typeof usedBox>): { p: { x: number; y: number }; dx: number; dy: number; width: number }[] {
+  const out: { p: { x: number; y: number }; dx: number; dy: number; width: number }[] = [];
+  const laneWidth = input.vehicleLayout?.laneWidth ?? 3;
+  for (const r of input.vehicleLayout?.roads ?? input.venue.roads ?? []) {
+    const pts = r.points;
+    if (pts.length < 2) continue;
+    for (const [end, prev] of [
+      [pts[0], pts[1]],
+      [pts[pts.length - 1], pts[pts.length - 2]],
+    ] as const) {
+      if (!end || !prev) continue;
+      const onEdge = Math.min(Math.abs(end.x - box.minX), Math.abs(end.x - box.maxX), Math.abs(end.y - box.minY), Math.abs(end.y - box.maxY)) < 1.5;
+      const l = Math.hypot(end.x - prev.x, end.y - prev.y);
+      if (!onEdge || l < 1e-6) continue;
+      out.push({ p: { x: end.x, y: end.y }, dx: (end.x - prev.x) / l, dy: (end.y - prev.y) / l, width: roadWidth({ direction: r.direction ?? "twoWay", laneCount: r.laneCount ?? 1 }, laneWidth) + 1 });
+    }
+  }
+  return out;
 }
 
 export function planScenery(input: Parameters<BuildVenueScene>[0], site = new SiteMap(input)): SceneryPlan {
@@ -83,8 +117,14 @@ export function planScenery(input: Parameters<BuildVenueScene>[0], site = new Si
   for (const s of staff) spacing.take(s, 0.5);
   const stands = planStands(site, spacing, seed);
   const furniture = planFurniture(input, site, spacing, seed);
-  const nature = planNature(site, bounds, seed);
-  return { nature, furniture, event: { stages, arches: entrances.arches, flags: entrances.flags, stands, staff } };
+  const used = usedBox(input);
+  const city = planCity(used, roadEnds(input, used), seed);
+  const planted = planNature(site, bounds, seed);
+  // The venue's own trees stay off the streets that join its roads to the city.
+  const trees = planted.trees.filter((t) => !onCity(city, t, 2));
+  trees.push(...planParkland(site, city, trees.length, seed));
+  const nature = { trees, bushes: planted.bushes.filter((b) => !onCity(city, b, 1)) };
+  return { nature, furniture, event: { stages, arches: entrances.arches, flags: entrances.flags, stands, staff }, city };
 }
 
 export const buildVenueScene: BuildVenueScene = (input) => {
@@ -99,13 +139,12 @@ export const buildVenueScene: BuildVenueScene = (input) => {
   const site = new SiteMap(input);
 
   // ---- Ground: grass beyond the venue and every road.
-  const all = new Bounds2();
-  all.add({ x: bounds.minX, y: bounds.minY });
-  all.add({ x: bounds.maxX, y: bounds.maxY });
-  for (const r of vehicleLayout?.roads ?? venue.roads ?? []) all.addAll(r.points);
-  const allBox = all.value();
+  const allBox = usedBox(input);
   const size = Math.max(allBox.maxX - allBox.minX, allBox.maxY - allBox.minY);
-  group.add(buildGround(allBox, Math.max(GROUND_MARGIN, size), LAYER.ground, bounds, flow));
+  const plan = planScenery(input, site);
+  // The ground reaches well past the city (into the fog).
+  const cityReach = Math.max(allBox.minX - plan.city.outer.minX, plan.city.outer.maxX - allBox.maxX, allBox.minY - plan.city.outer.minY, plan.city.outer.maxY - allBox.maxY);
+  group.add(buildGround(allBox, Math.max(GROUND_MARGIN, size, cityReach + 600), LAYER.ground, bounds, flow));
 
   // ---- Walkable floors: paved slabs with a kerb; destinations on top in tinted paving.
   const paving = pavingTextures(GRID_METRES);
@@ -178,13 +217,17 @@ export const buildVenueScene: BuildVenueScene = (input) => {
   const asphalt = asphaltTextures();
   const vehicles = vehicleLayout ? buildVehicles(vehicleLayout, pal, batch, group, asphalt) : null;
   if (!vehicleLayout) {
-    asphalt.map.dispose();
-    asphalt.normal.dispose();
+    // No cars in this scenario: the venue's roads and car parks are still there, empty.
+    const drawn = drawStaticRoads(venue, pal, batch, asphalt);
+    if (!drawn) {
+      asphalt.map.dispose();
+      asphalt.normal.dispose();
+    } else textures.push(asphalt.map, asphalt.normal);
   }
 
   // ---- Scenery.
-  const plan = planScenery(input, site);
   buildNature(plan.nature, group);
+  const city = buildCity(plan.city, pal, site, batch, group, props, glow, glowMat, textures);
   const furniture = buildFurniture(plan.furniture, group, labels, glowMat);
   const event = buildEvent(plan.event, input, group, props, glow, labels);
 
@@ -224,6 +267,7 @@ export const buildVenueScene: BuildVenueScene = (input) => {
       night = n;
       glowMat.color.setScalar(glowLevel(n));
       buildings.setNight(n);
+      city.setNight(n);
       furniture.setNight(n);
       event.setNight(n);
       if (signs) signs.material.emissiveIntensity = 0.05 + 0.55 * n;
@@ -231,7 +275,12 @@ export const buildVenueScene: BuildVenueScene = (input) => {
     setBarrierStates: (states) => vehicles?.setBarrierStates(states),
     setSelectedLane: (laneId) => laneParts.setSelected(laneId),
     pickLane: (ray) => laneParts.pick(ray),
-    tick: (dt) => vehicles?.tick(dt) ?? false,
+    tick: (dt, playing = false) => {
+      const barriers = vehicles?.tick(dt) ?? false;
+      // Street traffic moves only while the simulation plays (a paused view stays still).
+      const traffic = playing ? city.tick(dt) : false;
+      return barriers || traffic;
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;
@@ -241,6 +290,61 @@ export const buildVenueScene: BuildVenueScene = (input) => {
   scene.setNight(0);
   return scene;
 };
+
+/** The venue's roads and car parks as plain asphalt with markings (scenarios without cars). False when there are none. */
+function drawStaticRoads(venue: Parameters<BuildVenueScene>[0]["venue"], pal: ReturnType<typeof palette3D>, batch: Batcher, asphalt: { map: THREE.Texture; normal: THREE.Texture }): boolean {
+  const roads = venue.roads ?? [];
+  const lots = venue.parkingLots ?? [];
+  if (roads.length === 0 && lots.length === 0) return false;
+  const surface = { map: asphalt.map, normalMap: asphalt.normal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.92 };
+  const lotMat = matte(pal.lot, 5, surface);
+  const roadMat = matte(pal.road, 9, surface);
+  const publicMat = matte(pal.publicRoad, 8, surface);
+  const markMat = matte(pal.marking, 11, { roughness: 0.7 });
+  const edgeMat = matte(pal.lotEdge, 6);
+  if (pal.flow) {
+    markMat.emissive.setHex(pal.marking);
+    markMat.emissiveIntensity = 0.55;
+    edgeMat.emissive.setHex(pal.lotEdge);
+    edgeMat.emissiveIntensity = 0.6;
+  }
+  batch.define(lotMat, { receiveShadow: true, uv: true, name: "static-lots" });
+  batch.define(roadMat, { receiveShadow: true, uv: true, name: "static-roads" });
+  batch.define(publicMat, { receiveShadow: true, uv: true, name: "static-public-roads" });
+  batch.define(markMat, { receiveShadow: true, name: "static-road-markings" });
+  batch.define(edgeMat, { receiveShadow: true, name: "static-lot-edges" });
+  const edges = new TriangleSink();
+  for (const l of lots) {
+    batch.add(lotMat, flatPolygon(l.outline, LAYER.lot));
+    ribbon(l.outline.outer, 0.4, LAYER.lotLine, true, edges);
+    // Painted stalls: back-to-back rows of 2.5 m × 5 m with 6 m aisles, where they fit inside the outline.
+    const b = new Bounds2();
+    b.addAll(l.outline.outer);
+    const bb = b.value();
+    for (let y = bb.minY + 7; y + 10 <= bb.maxY - 1; y += 16) {
+      for (const ry of [y, y + 5]) {
+        for (let x = bb.minX + 3; x <= bb.maxX - 3; x += 2.5) {
+          const a = { x, y: ry };
+          const c = { x, y: ry + 5 };
+          if (inPolygon(a, l.outline) && inPolygon(c, l.outline)) ribbon([a, c], 0.12, LAYER.lotLine, false, edges);
+        }
+      }
+    }
+  }
+  batch.add(edgeMat, edges);
+  const plain = new TriangleSink();
+  const pub = new TriangleSink();
+  const marks = new TriangleSink();
+  for (const r of roads) {
+    const w = roadWidth({ direction: r.direction ?? "twoWay", laneCount: r.laneCount ?? 1 }, 3);
+    ribbon(r.points, w, r.publicRoad ? LAYER.publicRoad : LAYER.road, false, r.publicRoad ? pub : plain);
+    if ((r.direction ?? "twoWay") === "twoWay") for (const [x1, y1, x2, y2] of dashSegments(r.points, 3, 3)) ribbon([{ x: x1, y: y1 }, { x: x2, y: y2 }], 0.18, LAYER.marking, false, marks);
+  }
+  batch.add(roadMat, plain);
+  batch.add(publicMat, pub);
+  batch.add(markMat, marks);
+  return true;
+}
 
 /** Frees every geometry, material and texture under `root` (shared ones once), plus `extra` textures. */
 export function disposeTree(root: THREE.Object3D, extra: readonly THREE.Texture[] = []): { geometries: number; materials: number; textures: number } {

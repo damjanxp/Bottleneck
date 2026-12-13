@@ -390,7 +390,7 @@ export class Venue3DRenderer {
     const realDt = this.lastTickAt > 0 ? Math.min(0.1, (now - this.lastTickAt) / 1000) : 0;
     this.lastTickAt = now;
     const cameraMoving = this.rig.tick(realDt);
-    const sceneMoving = this.venueScene?.tick(realDt) ?? false;
+    const sceneMoving = this.venueScene?.tick(realDt, this.playing) ?? false;
     const glowHad = this.glow?.hasPending ?? false;
     const glowWaiting = this.glow?.tick(performance.now()) ?? false;
     if (glowHad && !glowWaiting) this.dirty = true;

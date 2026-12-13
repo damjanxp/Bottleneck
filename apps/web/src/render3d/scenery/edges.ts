@@ -16,11 +16,11 @@ const CORNER_TURN = 0.35;
 const EDGE_GLOW = 1.6;
 
 /** The edge lines of the venue's buildings and walls, or null when there are none. */
-export function buildEdgeLines(obstacles: readonly Obstacle[]): THREE.LineSegments | null {
+export function buildEdgeLines(obstacles: readonly Obstacle[], strength = 1): THREE.LineSegments | null {
   const pos: number[] = [];
   const col: number[] = [];
-  const cyan = new THREE.Color(FLOW.accent).multiplyScalar(EDGE_GLOW);
-  const violet = new THREE.Color(FLOW.violet).multiplyScalar(EDGE_GLOW);
+  const cyan = new THREE.Color(FLOW.accent).multiplyScalar(EDGE_GLOW * strength);
+  const violet = new THREE.Color(FLOW.violet).multiplyScalar(EDGE_GLOW * strength);
   const push = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, c: THREE.Color, k: number) => {
     pos.push(x0, y0, z0, x1, y1, z1);
     col.push(c.r * k, c.g * k, c.b * k, c.r * k, c.g * k, c.b * k);

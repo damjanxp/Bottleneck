@@ -53,8 +53,8 @@ export interface VenueScene {
   setSelectedLane(laneId: number | null): void;
   /** Lane id under a ray (for clicks), or null. */
   pickLane(ray: THREE.Ray): number | null;
-  /** Animates moving parts (barrier arms); `dt` in real seconds. Returns true while something is still moving. */
-  tick(dt: number): boolean;
+  /** Animates moving parts (barrier arms, and the city's traffic while `playing`); `dt` in real seconds. Returns true while something is still moving. */
+  tick(dt: number, playing?: boolean): boolean;
   dispose(): void;
 }
 export type BuildVenueScene = (input: VenueInput) => VenueScene;

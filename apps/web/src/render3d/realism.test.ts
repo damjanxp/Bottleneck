@@ -330,7 +330,8 @@ describe("the flow look", () => {
       });
       return n;
     };
-    expect(count(night.group) - count(day.group)).toBeLessThanOrEqual(2);
+    // The venue's edge lines, the lane pressure and the city's (fainter) edge lines.
+    expect(count(night.group) - count(day.group)).toBeLessThanOrEqual(3);
     day.dispose();
     night.dispose();
   });
