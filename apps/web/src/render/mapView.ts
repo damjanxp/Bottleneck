@@ -29,6 +29,8 @@ export interface MapView {
   setReferenceClock?(referenceClock: string): void;
   /** 3D only. */
   goTo?(preset: CameraPresetName): void;
+  /** 3D only: the night "flow" look or daylight (render3d/look.ts). */
+  setLook?(look: "flow" | "daylight"): void;
 }
 
 const KEY = "bottleneck.mapmode.v1";

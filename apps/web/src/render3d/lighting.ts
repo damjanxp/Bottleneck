@@ -12,6 +12,10 @@
  * PMREM environment map, gives every standard material soft image-based light; it is rebuilt only
  * when the time of day moves by more than ENV_REBUILD_MINUTES (`updateEnvironment`, called by the
  * shell before a frame). `setTimeOfDay` allocates nothing.
+ *
+ * The flow look (`setFlow`, D-083 R8; the shell then holds the clock at night) deepens the night
+ * sky towards the landing page's near-black blue and makes the moon a cooler, slightly stronger
+ * key light, so people and cars read clearly against the dark ground.
  */
 import * as THREE from "three";
 import type { BuildLighting, Lighting, Theme3D, VenueScene } from "./contracts.ts";
@@ -48,7 +52,16 @@ export interface SkyLighting extends Lighting {
   setViewDistance(metres: number): void;
   /** Rebuilds the environment map if the time of day moved enough; true when it did. */
   updateEnvironment(renderer: THREE.WebGLRenderer): boolean;
+  /** The flow look: a deeper night sky and a cool key light. */
+  setFlow(flow: boolean): void;
 }
+
+/** Flow look: sky, fog and key light (sRGB hex) and the key's intensity. */
+const FLOW_HORIZON = 0x0a1124;
+const FLOW_ZENITH = 0x03050c;
+const FLOW_KEY = 0xb4d8ff;
+const FLOW_KEY_INTENSITY = 1.05;
+const FLOW_HEMI = 0x3a5a8c;
 
 export const buildLighting = (theme: Theme3D): SkyLighting => {
   const group = new THREE.Group();
@@ -101,6 +114,7 @@ export const buildLighting = (theme: Theme3D): SkyLighting => {
   let envTarget: THREE.WebGLRenderTarget | null = null;
   let envMinutes = Number.NaN;
   let currentMinutes = 12 * 60;
+  let flow = false;
 
   /** Places the key light along `dir` and fits its orthographic shadow camera to the venue box. */
   function placeKey(): void {
@@ -181,6 +195,15 @@ export const buildLighting = (theme: Theme3D): SkyLighting => {
     hemi.color.setRGB(levels.hemiSky.r, levels.hemiSky.g, levels.hemiSky.b, THREE.SRGBColorSpace);
     hemi.groundColor.setRGB(levels.hemiGround.r, levels.hemiGround.g, levels.hemiGround.b, THREE.SRGBColorSpace);
     lamps.intensity = levels.lampIntensity;
+    if (flow) {
+      background.setHex(FLOW_HORIZON, THREE.SRGBColorSpace);
+      uniforms.uHorizon.value.copy(background).multiplyScalar(SKY_RADIANCE);
+      fog.color.copy(background);
+      uniforms.uZenith.value.setHex(FLOW_ZENITH, THREE.SRGBColorSpace).multiplyScalar(SKY_RADIANCE);
+      key.color.setHex(FLOW_KEY, THREE.SRGBColorSpace);
+      key.intensity = Math.max(key.intensity, FLOW_KEY_INTENSITY * levels.night);
+      hemi.color.setHex(FLOW_HEMI, THREE.SRGBColorSpace);
+    }
     night = levels.night;
     exposure = levels.exposure;
     envIntensity = levels.envIntensity;
@@ -244,6 +267,12 @@ export const buildLighting = (theme: Theme3D): SkyLighting => {
       if (Math.abs(metres - viewDistance) < viewDistance * 0.02) return;
       viewDistance = Math.max(0, metres);
       applyFog();
+    },
+    setFlow(f) {
+      if (f === flow) return;
+      flow = f;
+      envMinutes = Number.NaN; // rebuild the environment map with the new sky
+      apply(currentMinutes);
     },
     setShadowQuality(sq) {
       shadowQuality = { ...sq };

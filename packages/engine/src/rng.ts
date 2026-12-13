@@ -94,6 +94,22 @@ export const RandomStream = {
   LanePerception: 23,
   /** When a burst's groups get off and through which door. */
   BurstUnload: 24,
+  /** Realism round (D-083): a person's type (adult, older, reduced mobility, wheelchair) and whether a group is a family. */
+  PersonType: 25,
+  /** Reaction time of a person in a queue line before stepping up behind the person in front (start-up wave). */
+  ReactionTime: 26,
+  /** Whether a person in a spilled-back crowd merges into the side of the line (cutting in). */
+  CutIn: 27,
+  /** A group's patience (lognormal) for gate switching and giving up. */
+  Patience: 28,
+  /** A driver's style: desired time headway, acceleration, accepted gap. */
+  DriverStyle: 29,
+  /** Stall search: how near the walking exit a driver wants to park. */
+  ParkingSearch: 30,
+  /** Drop-off cars: whether a car drops off, and how long it stops. */
+  DropOff: 31,
+  /** Whether a driver queueing in an aisle leaves a gap for people to walk through. */
+  DriverCourtesy: 32,
 } as const;
 export type RandomStream = (typeof RandomStream)[keyof typeof RandomStream];
 

@@ -18,19 +18,24 @@
  *   nods); without engine activities, idle phone owners check their phone now and then;
  * - pace: hurried people pump their arms, lean in and stride out; relaxed ones swing loosely and
  *   saunter, half of them with hands in their pockets;
+ * - figure (D-083 R8, aBeh.w = PersonFigure): older people stoop a little with softer knees; a cane
+ *   in the right hand; both hands on a pram's handle, a step behind it; seated in a wheelchair,
+ *   pushing the rims (the chair and the pram are their own instanced meshes, aidGeometry.ts);
  * - variant parts (hair styles, cap, skirt, coat, bags, phone) collapse to a point unless the
  *   person's mask has them; colours come from packed per-person sRGB colours by material slot.
  * The fragment shader dissolves people fading out (screen-door dither, no sorting) and adds a
  * glow with a rim highlight to the person in service.
  *
- * Cars (carGeometry.ts): wheels turn, head and brake lights glow per instance, the "diverted"
- * roof sign only shows on diverted cars, glass is glossy and tyres matte (per-vertex roughness).
+ * Cars (carGeometry.ts): wheels turn, head and brake lights glow per instance, indicators blink on
+ * the side a car turns to, the "diverted" roof sign only shows on diverted cars, glass is glossy
+ * and tyres matte (per-vertex roughness).
  *
  * Markers (ringGeometry.ts): per-vertex opacity times per-instance opacity; the service ring pulses.
  */
 
 import * as THREE from "three";
-import { JOINT, PersonBone as B, PersonFlag, PersonGroup, PersonSlot as S } from "./personGeometry.ts";
+import { JOINT, PersonBone as B, PersonFigure, PersonFlag, PersonGroup, PersonSlot as S } from "./personGeometry.ts";
+import { PRAM_PUSHER_BACK, SEAT_BACK, SEAT_DROP } from "./aidGeometry.ts";
 import { CarPart } from "./carGeometry.ts";
 
 interface Patch {
@@ -115,7 +120,7 @@ attribute vec4 aMove; // idle amount, seed, shoulder width, hip width
 attribute vec4 aColA; // packed sRGB: skin, hair, top, bottom
 attribute vec4 aColB; // packed sRGB: shoes, bag; variant mask; packed legwear
 attribute vec4 aAct;  // eased activity weights: phone, looking around, greeting, talking
-attribute vec4 aBeh;  // eased weights: waiting for someone, hurried, relaxed; -
+attribute vec4 aBeh;  // eased weights: waiting for someone, hurried, relaxed; figure (PersonFigure)
 varying float vCrowdOpacity;
 varying float vCrowdGlow;
 
@@ -142,6 +147,8 @@ vec3 crowdRotZ(vec3 v, float px, float py, float a) {
 // How much the phone is in hand: the engine's Phone activity, a glance now and then while waiting
 // for someone, and (only without engine activities) idle phone owners checking it.
 float crowdPhone() {
+  // Hands on a cane, a pram or the wheels: no phone.
+  if (aBeh.w > ${f(PersonFigure.Older + 0.5)}) return 0.0;
   float p = aAct.x;
   if (aBeh.x > 0.0) p = max(p, aBeh.x * smoothstep(0.35, 0.8, sin(uCrowdTime * 0.11 + aMove.y * 40.0)));
   if (uCrowdAutoPhone > 0.5 && crowdHas(aColB.z, ${f(PersonGroup.Phone)})) {
@@ -156,8 +163,13 @@ bool crowdPose(inout vec3 p, inout vec3 n) {
   float bone = aPart.x;
   float group = aPart.z;
   float phone = crowdPhone();
+  float figure = aBeh.w;
+  bool chair = abs(figure - ${f(PersonFigure.Wheelchair)}) < 0.5;
+  bool cane = abs(figure - ${f(PersonFigure.Cane)}) < 0.5;
+  bool pram = abs(figure - ${f(PersonFigure.Pram)}) < 0.5;
+  bool older = abs(figure - ${f(PersonFigure.Older)}) < 0.5;
   if (group > 0.5) {
-    bool show = abs(group - ${f(PersonGroup.Phone)}) < 0.5 ? phone > 0.3 : crowdHas(aColB.z, group);
+    bool show = abs(group - ${f(PersonGroup.Phone)}) < 0.5 ? phone > 0.3 : abs(group - ${f(PersonGroup.Cane)}) < 0.5 ? cane : crowdHas(aColB.z, group);
     if (!show) { p = vec3(0.0); return false; }
   }
   float phase = aAnim.x;
@@ -198,6 +210,12 @@ bool crowdPose(inout vec3 p, inout vec3 n) {
     float thigh = -${f(GAIT.thigh)} * walk * sin(lp) - 0.05 * relaxedLeg;
     float kc = max(cos(lp + 0.5), 0.0);
     float knee = walk * (${f(GAIT.kneeBase)} + ${f(GAIT.kneeSwing)} * (1.0 + 0.15 * hurried) * kc * kc) + 0.17 * relaxedLeg;
+    if (older) knee += 0.07;
+    // Seated in a wheelchair: thighs forward, shins hanging to the footrest.
+    if (chair) {
+      thigh = -1.5;
+      knee = 1.65;
+    }
     bool shin = abs(bone - ${f(B.ShinL)}) < 0.5 || abs(bone - ${f(B.ShinR)}) < 0.5;
     if (shin) {
       p = crowdRotX(p, ${f(J.knee)}, knee);
@@ -256,6 +274,25 @@ bool crowdPose(inout vec3 p, inout vec3 n) {
         bendZ = g * (1.4 + 0.38 * sin(t * 8.5));
       }
     }
+    // Mobility aids: both hands push the wheel rims, or the pram's handle; the right hand on a cane.
+    if (chair) {
+      float push = 0.5 + 0.5 * sin(phase);
+      shoulder = -0.25 - 0.4 * walk * push;
+      elbow = -0.95 + 0.45 * walk * push;
+      inward = 0.0;
+      roll = 0.2;
+    } else if (pram) {
+      shoulder = -0.12;
+      elbow = -0.55;
+      inward = 0.1;
+      roll = 0.03;
+    } else if (cane && side < 0.0) {
+      // The hand rests on the cane's handle (aidGeometry: beside the right hip, a little forward).
+      shoulder = -0.05;
+      elbow = -0.3;
+      inward = 0.0;
+      roll = 0.12;
+    }
     bool fore = abs(bone - ${f(B.ForearmL)}) < 0.5 || abs(bone - ${f(B.ForearmR)}) < 0.5;
     if (fore) {
       p = crowdRotX(p, ${f(J.elbow)}, elbow);
@@ -286,7 +323,7 @@ bool crowdPose(inout vec3 p, inout vec3 n) {
     float look = (idle + 0.4 * walk) * calm * (0.75 * g3 * g * g + 0.07 * sin(t * 0.53))
       + lookW * 0.8 * sweep + waitW * 0.35 * g3 + talk * 0.15 * sin(t * 0.37);
     float nods = talk * 0.09 * sin(t * 4.6) * smoothstep(0.2, 0.8, sin(t * 0.71 + 1.0));
-    float nod = phone * 0.45 + idle * 0.04 * sin(t * 0.31) + nods - lookW * (0.08 + 0.07 * sin(t * 0.29)) - 0.05 * greet;
+    float nod = phone * 0.45 + idle * 0.04 * sin(t * 0.31) + nods - lookW * (0.08 + 0.07 * sin(t * 0.29)) - 0.05 * greet - (older ? 0.17 : 0.0);
     p = crowdRotX(p, ${f(J.neck)}, nod);
     n = crowdRotX(n, 0.0, nod);
     p = crowdRotY(p, 0.0, look);
@@ -296,20 +333,28 @@ bool crowdPose(inout vec3 p, inout vec3 n) {
   // Pelvis turns with the legs, the chest counter-rotates, the head keeps its own direction; the
   // whole upper body turns a little toward where they look.
   float torso = lookW * 0.3 * sweep + talk * 0.07 * sin(t * 0.43);
-  float yaw = upper ? (isHead ? 0.0 : ${f(GAIT.chestYaw)} * walk * sw) + torso : -${f(GAIT.pelvisYaw)} * walk * sw;
+  float gait = chair ? 0.0 : walk;
+  float yaw = upper ? (isHead ? 0.0 : ${f(GAIT.chestYaw)} * gait * sw) + torso : -${f(GAIT.pelvisYaw)} * gait * sw;
   p = crowdRotY(p, 0.0, yaw);
   n = crowdRotY(n, 0.0, yaw);
   if (upper) {
     // Breathing: the chest rises a little, the shoulders with it.
     p.y += 0.004 * breath * smoothstep(${f(J.waist)}, ${f(J.shoulder)}, p.y);
-    float lean = ${f(GAIT.lean)} * walk * (1.0 + 1.3 * hurried - 0.7 * relaxed) + idle * 0.012 * sin(t * 1.7) + phone * 0.05 + 0.02 * talk;
+    float lean = ${f(GAIT.lean)} * gait * (1.0 + 1.3 * hurried - 0.7 * relaxed) + idle * 0.012 * sin(t * 1.7) + phone * 0.05 + 0.02 * talk;
+    // An older person's stoop; a little forward over a cane or a pram; upright in a chair.
+    lean += older ? 0.22 : cane ? 0.1 : pram ? 0.1 : chair ? 0.04 * walk : 0.0;
     p = crowdRotX(p, ${f(J.waist)}, lean);
     n = crowdRotX(n, 0.0, lean);
   }
   // Bob (lowest with the legs spread), sway over the standing leg (more of a saunter when
   // relaxed), weight shift.
-  p.y += ${f(GAIT.bob)} * walk * (1.0 + 0.2 * hurried) * (cos(2.0 * phase) - 0.6);
-  p.x += -${f(GAIT.sway)} * walk * (1.0 + 0.7 * relaxed) * cos(phase) - 0.025 * shift;
+  p.y += ${f(GAIT.bob)} * gait * (1.0 + 0.2 * hurried) * (cos(2.0 * phase) - 0.6);
+  p.x += -${f(GAIT.sway)} * gait * (1.0 + 0.7 * relaxed) * cos(phase) - (chair ? 0.0 : 0.025 * shift);
+  // Seated: down onto the chair's seat, back against its backrest. Pushing a pram: a step behind it.
+  if (chair) {
+    p.y -= ${f(SEAT_DROP)};
+    p.z -= ${f(SEAT_BACK)};
+  } else if (pram) p.z -= ${f(PRAM_PUSHER_BACK)};
   return true;
 }
 `;
@@ -369,7 +414,7 @@ function glowGlsl(rgb: readonly [number, number, number]): string {
 
 function personPatch(glow: readonly [number, number, number]): Patch {
   return {
-    key: "bottleneck-crowd-person-v3",
+    key: "bottleneck-crowd-person-v4",
     vertexPars: PERSON_PARS,
     beginNormal: PERSON_BEGIN_NORMAL,
     beginVertex: PERSON_BEGIN_VERTEX,
@@ -385,7 +430,7 @@ if (vCrowdGlow > 0.0) {
 }
 
 function personDepthPatch(): Patch {
-  return { key: "bottleneck-crowd-person-depth-v3", vertexPars: PERSON_PARS, beginVertex: PERSON_DEPTH_BEGIN_VERTEX, fragmentPars: DITHER_PARS, fragmentStart: DITHER_START };
+  return { key: "bottleneck-crowd-person-depth-v4", vertexPars: PERSON_PARS, beginVertex: PERSON_DEPTH_BEGIN_VERTEX, fragmentPars: DITHER_PARS, fragmentStart: DITHER_START };
 }
 
 export function makePersonMaterials(
@@ -407,11 +452,14 @@ export function makePersonMaterials(
 const HEADLIGHT = "vec3(1.7, 1.55, 1.2)";
 const BRAKE = "vec3(2.4, 0.08, 0.04)";
 const TAIL = "vec3(0.45, 0.02, 0.01)";
+const INDICATOR = "vec3(2.2, 0.9, 0.05)";
 
 const CAR_PARS = /* glsl */ `
+uniform float uCrowdTime;
 attribute vec4 aTag;   // paint tint, part, roughness, -
 attribute vec2 aPivot; // wheel axle (y, z)
 attribute vec4 aCar;   // head lights on, brake lights on, diverted sign shown, wheel angle
+attribute vec4 aCar2;  // indicator side (+1 left, -1 right, 0 off), -, -, -
 varying vec3 vCarGlow;
 varying float vCarRough;
 vec3 carRotX(vec3 v, vec2 pivot, float a) {
@@ -419,7 +467,7 @@ vec3 carRotX(vec3 v, vec2 pivot, float a) {
   return vec3(v.x, pivot.x + y * c - z * s, pivot.y + y * s + z * c);
 }`;
 
-const CAR_WHEEL = `aTag.y > ${f(CarPart.Wheel - 0.5)}`;
+const CAR_WHEEL = `abs(aTag.y - ${f(CarPart.Wheel)}) < 0.5`;
 const CAR_SIGN = `abs(aTag.y - ${f(CarPart.DivertedSign)}) < 0.5`;
 
 const CAR_BEGIN_NORMAL = /* glsl */ `
@@ -431,7 +479,8 @@ if (${CAR_WHEEL}) transformed = carRotX(transformed, aPivot, aCar.w);
 vCarRough = aTag.z;
 vCarGlow = vec3(0.0);
 if (abs(aTag.y - ${f(CarPart.Headlight)}) < 0.5) vCarGlow = ${HEADLIGHT} * aCar.x;
-else if (abs(aTag.y - ${f(CarPart.BrakeLight)}) < 0.5) vCarGlow = ${BRAKE} * aCar.y + ${TAIL} * aCar.x;`;
+else if (abs(aTag.y - ${f(CarPart.BrakeLight)}) < 0.5) vCarGlow = ${BRAKE} * aCar.y + ${TAIL} * aCar.x;
+else if (abs(aTag.y - ${f(CarPart.Indicator)}) < 0.5 && aCar2.x * position.x > 0.0) vCarGlow = ${INDICATOR} * step(0.5, fract(uCrowdTime * 1.5));`;
 
 const CAR_COLOR = /* glsl */ `
 #ifdef USE_INSTANCING_COLOR
@@ -439,7 +488,7 @@ const CAR_COLOR = /* glsl */ `
 #endif`;
 
 const CAR: Patch = {
-  key: "bottleneck-crowd-car-v2",
+  key: "bottleneck-crowd-car-v3",
   vertexPars: CAR_PARS,
   beginNormal: CAR_BEGIN_NORMAL,
   beginVertex: CAR_BEGIN_VERTEX,
@@ -450,7 +499,7 @@ const CAR: Patch = {
 };
 
 const CAR_DEPTH: Patch = {
-  key: "bottleneck-crowd-car-depth-v2",
+  key: "bottleneck-crowd-car-depth-v3",
   vertexPars: CAR_PARS,
   beginVertex: `if (${CAR_SIGN} && aCar.z < 0.5) transformed = vec3(0.0);`,
   fragmentPars: "",

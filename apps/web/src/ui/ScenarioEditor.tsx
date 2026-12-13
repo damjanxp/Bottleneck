@@ -47,7 +47,7 @@ function Field({ label, children, wide, unit, hint }: { label: string; children:
       {unit ? (
         <span className="relative flex [&>input]:w-full [&>input]:pr-12">
           {children}
-          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center font-mono text-[11px] text-subtle">
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center font-mono text-xs text-subtle">
             {unit}
           </span>
         </span>
@@ -200,7 +200,7 @@ export function ScenarioEditor({ venue, base: initialBase, isNew, onSave, onCanc
             <input className={cls("carSharePercent")} inputMode="decimal" value={form.carSharePercent} onChange={(e) => set("carSharePercent", e.target.value)} />
           </Field>
           {parking ? (
-            <p className="flex items-center gap-1 text-[11px] text-subtle">
+            <p className="flex items-center gap-1 text-xs text-subtle">
               <span className="tabular">{suggested}%</span>
               <InfoTip text={E.carShareHint(E.eventTypes[form.eventType].toLowerCase(), suggested)} />
               <button type="button" className={`${link} ml-1`} onClick={() => set("carSharePercent", String(suggested))}>
@@ -208,7 +208,7 @@ export function ScenarioEditor({ venue, base: initialBase, isNew, onSave, onCanc
               </button>
             </p>
           ) : (
-            <p className="flex items-center gap-1 text-[11px] text-subtle">
+            <p className="flex items-center gap-1 text-xs text-subtle">
               <span>{E.noCarPark}</span>
               <InfoTip text={E.carShareNoParking} />
             </p>
@@ -615,7 +615,7 @@ export function ScenarioEditor({ venue, base: initialBase, isNew, onSave, onCanc
       <div className="sticky bottom-0 -mx-5 flex flex-col gap-2 rounded-b-xl border-t border-line bg-surface px-5 py-3">
         {problems.length > 0 && (
           <div role="alert" className="flex flex-col gap-1.5">
-            <p className="font-mono text-[10.5px] font-medium tracking-[0.14em] text-bad uppercase">{E.problems}</p>
+            <p className="font-mono text-xs font-medium tracking-[0.14em] text-bad uppercase">{E.problems}</p>
             <ul className="flex flex-wrap gap-1.5">
               {problems.map((p, k) => (
                 <li key={k} className={`${chipBad} rounded-md whitespace-normal`}>

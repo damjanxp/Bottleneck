@@ -4,7 +4,7 @@
   "venueId": "standalone-car-park",
   "name": "Car park, pay at the exit barrier, 3 exit lanes",
   "eventType": "concert",
-  "timeline": { "referenceClock": "20:00", "gatesOpen": -3600, "eventStart": 0, "eventEnd": 7200, "horizon": 14400 },
+  "timeline": { "referenceClock": "20:00", "gatesOpen": -3600, "eventStart": 0, "eventEnd": 7200, "horizon": 28800 },
   "attendance": 650,
   "carShare": 1,
   "arrivals": {

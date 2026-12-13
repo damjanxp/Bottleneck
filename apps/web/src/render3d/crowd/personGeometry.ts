@@ -38,7 +38,12 @@ export const PersonBone = {
 export const PersonSlot = { Fixed: 0, Skin: 1, Hair: 2, Top: 3, Bottom: 4, Legwear: 5, Shoes: 6, Bag: 7, Sleeve: 8 } as const;
 
 /** Variant groups (aPart.z): bit `group` of the person's mask turns the part on. */
-export const PersonGroup = { Always: 0, Hair: 1, HairLong: 2, Ponytail: 3, Cap: 4, Skirt: 5, Backpack: 6, ShoulderBag: 7, Phone: 8, Coat: 9 } as const;
+export const PersonGroup = { Always: 0, Hair: 1, HairLong: 2, Ponytail: 3, Cap: 4, Skirt: 5, Backpack: 6, ShoulderBag: 7, Phone: 8, Coat: 9, Cane: 10 } as const;
+/**
+ * How a figure is posed (D-083 R8), from the engine's PersonKind (and, for reduced mobility, a cane
+ * or a pram per person): the per-instance aBeh.w value the vertex shader reads.
+ */
+export const PersonFigure = { Adult: 0, Child: 1, Older: 2, Cane: 3, Wheelchair: 4, Pram: 5 } as const;
 /** Mask bits that are flags rather than parts. */
 export const PersonFlag = { LongSleeves: 11 } as const;
 
@@ -376,6 +381,13 @@ export function buildPersonGeometry(detail: Detail = "high"): THREE.BufferGeomet
     strap.translate(0.0, 1.22, 0.112);
     add(strap, PersonBone.Chest, PersonSlot.Bag, PersonGroup.ShoulderBag);
   }
+  // A walking cane beside the right hip (only for PersonFigure.Cane; the right hand rests on it).
+  const cane = new THREE.CylinderGeometry(0.012, 0.012, 0.84, hi ? 5 : 4, 1);
+  cane.translate(-0.27, 0.42, 0.14);
+  add(cane, PersonBone.Pelvis, PersonSlot.Fixed, PersonGroup.Cane, linear(0x3a2a1e));
+  const handle = new THREE.BoxGeometry(0.03, 0.025, 0.12);
+  handle.translate(-0.27, 0.845, 0.11);
+  add(handle, PersonBone.Pelvis, PersonSlot.Fixed, PersonGroup.Cane, linear(0x3a2a1e));
   // A phone in the right hand (shown while they look at it).
   const phone = new THREE.BoxGeometry(0.068, 0.135, 0.012);
   phone.translate(-J.armX * 1.03, 0.8, 0.03);

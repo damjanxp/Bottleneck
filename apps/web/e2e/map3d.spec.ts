@@ -1,7 +1,7 @@
 /**
  * The 3D view (3D trial, D-079): Simulate opens in 3D with camera presets, plays without errors
- * under the strict CSP, switches to the 2D floor plan and remembers it; the venue editor's 3D
- * preview opens and closes.
+ * under the strict CSP, switches between the night and daylight looks and remembers it, switches to
+ * the 2D floor plan and remembers it; the venue editor's 3D preview opens and closes.
  */
 
 import { expect, test } from "@playwright/test";
@@ -27,6 +27,18 @@ test("[test] the 3D view: default, presets, playing, the 2D switch and the edito
   for (const p of ["Top", "Overview", "Worst queue"]) await page.getByRole("button", { name: p, exact: true }).click();
   await page.waitForTimeout(1500);
   await expect(page.locator("main canvas")).toBeVisible();
+
+  // The night "flow" look is the default; Daylight is a toggle, remembered after a reload (D-083 R8).
+  const daylight = page.getByRole("button", { name: "Daylight", exact: true });
+  await expect(daylight).toHaveAttribute("aria-pressed", "false");
+  await daylight.click();
+  await expect(daylight).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Daylight", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.localStorage.getItem("bottleneck.look3d.v1"))).toBe("daylight");
+  await page.getByRole("button", { name: "Daylight", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Daylight", exact: true })).toHaveAttribute("aria-pressed", "false");
 
   // 2D, remembered after a reload; then back to 3D.
   await mode.getByRole("button", { name: "2D" }).click();

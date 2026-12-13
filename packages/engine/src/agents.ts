@@ -120,6 +120,14 @@ export const AGENT_ARRAYS = [
   "meet",
   "meetWith",
   "waypoint",
+  "kind",
+  "radius",
+  "headX",
+  "headY",
+  "jockeyAt",
+  "patience",
+  "gapSince",
+  "regroupAt",
 ] as const;
 export type AgentArrayName = (typeof AGENT_ARRAYS)[number];
 
@@ -201,6 +209,22 @@ export class AgentStore {
   readonly meetWith: Int32Array;
   /** Index of the next waypoint of a walk through a car park (ExitCar, ToCar). */
   readonly waypoint: Int32Array;
+  // Realism round (D-083).
+  /** Who the person is (activity.ts PersonKind), fixed at creation. */
+  readonly kind: Uint8Array;
+  /** Body radius (m), fixed at creation: 0.25 for adults, smaller for children, larger for wheelchairs. */
+  readonly radius: Float64Array;
+  /** Facing direction (unit vector, local frame): follows the walking direction, kept while standing. */
+  readonly headX: Float64Array;
+  readonly headY: Float64Array;
+  /** Engine time of the last lane switch (jockeying or switching gates), −Infinity if none. */
+  readonly jockeyAt: Float64Array;
+  /** The group's patience (s): longer perceived waits make them switch gates, twice as long makes them give up (open doors only). */
+  readonly patience: Float64Array;
+  /** In a queue line: when the gap to the person in front opened (start-up wave), NaN while closed. */
+  readonly gapSince: Float64Array;
+  /** Through the gates ahead of their group: the walking distance to the destination at which they stop to wait (NaN: not regrouping). */
+  readonly regroupAt: Float64Array;
 
   constructor(count: number) {
     this.count = count;
@@ -246,5 +270,13 @@ export class AgentStore {
     this.meet = new Uint8Array(count);
     this.meetWith = new Int32Array(count).fill(-1);
     this.waypoint = new Int32Array(count);
+    this.kind = new Uint8Array(count);
+    this.radius = new Float64Array(count).fill(0.25);
+    this.headX = new Float64Array(count).fill(1);
+    this.headY = new Float64Array(count);
+    this.jockeyAt = new Float64Array(count).fill(-Infinity);
+    this.patience = new Float64Array(count).fill(Infinity);
+    this.gapSince = new Float64Array(count).fill(NaN);
+    this.regroupAt = new Float64Array(count).fill(NaN);
   }
 }

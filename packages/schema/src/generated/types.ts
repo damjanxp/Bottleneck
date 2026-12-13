@@ -33,7 +33,7 @@ export type Probability = number;
  */
 export type BarrierServiceType = "ticket" | "plate" | "card" | "payAtBarrier";
 /**
- * Which free stall a car takes: the one quickest to drive to from its entry barrier, or the one nearest to the lot's walking exit.
+ * Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter driverPersonas.
  */
 export type StallChoice = "nearestEntry" | "nearestWalkingExit";
 /**
@@ -160,6 +160,10 @@ export interface WalkableArea {
   id: Id;
   name?: Name;
   polygon: Polygon;
+  /**
+   * Free walking speed on this area relative to level ground, for steps (about 0.6) and ramps (about 0.9). Default 1. Where areas overlap, the later one in the list wins.
+   */
+  speedFactor?: number;
 }
 export interface Polygon {
   outer: Ring;
@@ -572,6 +576,27 @@ export interface ScenarioParameters {
    * Seconds a car blocks its aisle while turning into or out of a stall (default 6, assumed).
    */
   parkManoeuvre?: number;
+  demographics?: Demographics;
+  driverPersonas?: DriverPersonas;
+}
+/**
+ * Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).
+ */
+export interface Demographics {
+  older?: Probability;
+  reducedMobility?: Probability;
+  wheelchair?: Probability;
+  familyShare?: Probability;
+}
+/**
+ * Driver personas looking for a stall inside a car park, as relative shares (D-083 R5). The kinds follow the parking-search literature (Polak & Axhausen 1990; Krapivsky & Redner's meek and prudent drivers; choosing a row versus cruising; walking distance weighing more for older and less mobile people), but no study gives shares: the defaults are assumed (firstFree 0.35, closest 0.25, rowPicker 0.2, easyParker 0.1, nearDoor 0.1). firstFree takes the first acceptable free stall it passes on the way in; closest heads for the best free stall (by the lot's stallChoice) and loops if it was taken; rowPicker picks an aisle, the better ones more likely, and takes the best free stall in it; easyParker prefers stalls with free neighbours that are quick to drive out of and accepts a longer walk; nearDoor heads for the stalls nearest the lot's walking exit and accepts a long search. These shares apply to cars with nobody aboard who needs a short walk: a car carrying an older person, someone of reduced mobility, a wheelchair user or a child is always nearDoor, so the demographics shift the mix. Above 85% occupancy everybody but nearDoor drivers takes the first free stall they pass.
+ */
+export interface DriverPersonas {
+  firstFree?: number;
+  closest?: number;
+  rowPicker?: number;
+  easyParker?: number;
+  nearDoor?: number;
 }
 /**
  * Changes to one element, keyed by its id: a gate group, screening stage, pay station, vehicle barrier or parking lot. Fields that do not apply to the element are ignored. scanFailureRate is the scan failure rate of a gate group and the misread rate of a plate-recognition barrier; serviceType applies to vehicle barriers; paymentMode, stallChoice and overflow to parking lots.
@@ -653,6 +678,18 @@ export interface ResolvedParameters {
   eventStart: number | null;
   freeWalkingSpeed: Distribution;
   nearestLaneShare: number;
+  /**
+   * Realistic behaviour settings (D-081, engine RUN_DEFAULTS.behaviour; assumed). Missing in runs recorded before D-083.
+   */
+  behaviour?: {
+    [k: string]: number | number[] | undefined;
+  };
+  /**
+   * Who came (D-083): shares of older people, reduced mobility, wheelchair users, the share of groups of 3-5 that are families, and the group slowdown per extra member. Missing in runs recorded before D-083.
+   */
+  demographics?: {
+    [k: string]: number | undefined;
+  };
   speedDensity: SpeedDensity;
   decisionDistance: number;
   logitScale: number;
@@ -743,6 +780,16 @@ export interface VehicleParameters {
    * Seconds a car blocks the aisle while turning into or out of a stall.
    */
   parkManoeuvre: number;
+  /**
+   * Driver persona shares used for the stall search (defaults, assumed, merged with the scenario's driverPersonas). Cars carrying an older person, someone of reduced mobility, a wheelchair user or a child are nearDoor regardless.
+   */
+  driverPersonas?: {
+    firstFree: number;
+    closest: number;
+    rowPicker: number;
+    easyParker: number;
+    nearDoor: number;
+  };
   barriers: ResolvedBarrier[];
   lots: ResolvedLot[];
 }
@@ -811,6 +858,7 @@ export interface RecordedMetrics {
    * Null if nobody arrives by car.
    */
   parking: ParkingMetrics | null;
+  crowd?: CrowdMetrics;
 }
 /**
  * One lane: a regular lane of a screening stage, gate group or parking pay station, or a gate group's manual lane.
@@ -1060,4 +1108,20 @@ export interface BarrierLaneReport {
   metrics: LaneMetrics;
   throughput: number[];
   queueLength: number[];
+}
+/**
+ * Crowd comfort and queue behaviour (D-083). Missing in runs recorded before it. levelOfService: seconds × 2 m density cells spent at each Fruin walkway level of service A-F (A > 5.6 m² per person, B 3.7-5.6, C 2.2-3.7, D 1.4-2.2, E 0.75-1.4, F ≤ 0.75; HCM/FHWA-RD-98-107), counted over occupied cells. worstMinutesAtEOrWorse: the most minutes any one cell spent at level E or F; cellsAtEOrWorse: cells that spent at least a minute there. waitingOutsideMax: the most people at once walking slowly (under 0.3 m/s) within 40 m of their lanes without having chosen one yet (the crowd in front of the gates, sampled every 10 s), and when. gaveUp: people who left without getting in (open-door events, after twice their patience). gateSwitches: groups that walked to another gate because theirs was too slow.
+ */
+export interface CrowdMetrics {
+  /**
+   * @minItems 6
+   * @maxItems 6
+   */
+  levelOfService: number[];
+  worstMinutesAtEOrWorse: number;
+  cellsAtEOrWorse: number;
+  waitingOutsideMax: number;
+  waitingOutsideMaxAt: number | null;
+  gaveUp: number;
+  gateSwitches: number;
 }

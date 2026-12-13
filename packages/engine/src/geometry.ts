@@ -86,11 +86,23 @@ export class WalkGrid {
   readonly cols: number;
   readonly rows: number;
   readonly walkable: Uint8Array;
+  /** Free-speed factor per cell (walkable areas' speedFactor, D-083 R2: steps, ramps); 1 elsewhere. */
+  readonly speed: Float64Array;
+  /** True if any cell has a speed factor other than 1. */
+  hasSpeed = false;
 
   constructor(readonly frame: LocalFrame) {
     this.cols = Math.max(1, Math.ceil(frame.width / CELL_SIZE));
     this.rows = Math.max(1, Math.ceil(frame.height / CELL_SIZE));
     this.walkable = new Uint8Array(this.cols * this.rows);
+    this.speed = new Float64Array(this.cols * this.rows).fill(1);
+  }
+
+  /** Free-speed factor at a local point (1 off the grid). */
+  speedAt(x: number, y: number): number {
+    if (!this.hasSpeed) return 1;
+    const cell = this.cellAt(x, y);
+    return cell >= 0 ? (this.speed[cell] as number) : 1;
   }
 
   get cellCount(): number {
@@ -141,7 +153,7 @@ export class WalkGrid {
    * Sets `value` in `mask` for every cell whose centre lies inside the polygon (even-odd over all
    * rings), using one scanline per row of cell centres.
    */
-  fill(mask: Uint8Array, rings: readonly LocalRing[], value: number): void {
+  fill(mask: Uint8Array | Float64Array, rings: readonly LocalRing[], value: number): void {
     const xs: number[] = [];
     for (let r = 0; r < this.rows; r++) {
       const py = (r + 0.5) * CELL_SIZE;
@@ -169,7 +181,12 @@ export class WalkGrid {
 /** Rasterises the venue's walkable areas minus holes and obstacles. */
 export function buildWalkGrid(venue: Venue, frame: LocalFrame): WalkGrid {
   const grid = new WalkGrid(frame);
-  for (const area of venue.walkableAreas) grid.fill(grid.walkable, localRings(frame, area.polygon), 1);
+  grid.hasSpeed = venue.walkableAreas.some((area) => area.speedFactor !== undefined && area.speedFactor !== 1);
+  for (const area of venue.walkableAreas) {
+    const rings = localRings(frame, area.polygon);
+    grid.fill(grid.walkable, rings, 1);
+    if (grid.hasSpeed) grid.fill(grid.speed, rings, area.speedFactor ?? 1);
+  }
   for (const obstacle of venue.obstacles) grid.fill(grid.walkable, localRings(frame, obstacle.polygon), 0);
   return grid;
 }

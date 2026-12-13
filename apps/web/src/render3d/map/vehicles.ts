@@ -39,6 +39,17 @@ export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, 
   const roadMat = matte(pal.road, 9, surface);
   const stallMat = matte(pal.stall, 10);
   const markMat = matte(pal.marking, 11, { roughness: 0.7 });
+  // Flow: lane markings, stall lines and car-park edges glow faintly (the landing page's lines).
+  if (pal.flow) {
+    for (const [m, glow] of [
+      [markMat, 0.55],
+      [stallMat, 0.35],
+      [lotEdgeMat, 0.6],
+    ] as const) {
+      m.emissive.setHex(m === lotEdgeMat ? pal.lotEdge : pal.marking);
+      m.emissiveIntensity = glow;
+    }
+  }
   const boundaryMat = matte(pal.boundary, 12, { emissive: new THREE.Color(pal.boundary), emissiveIntensity: 0.2 });
   const boothMat = matte(pal.booth, 0, { roughness: 0.6 });
   const boothRoofMat = matte(pal.boothRoof);
@@ -91,6 +102,8 @@ export function buildVehicles(L: VehicleLayout, pal: Palette3D, batch: Batcher, 
   const roads = new TriangleSink();
   const publicRoads = new TriangleSink();
   for (const r of L.roads) ribbon(r.points, roadWidth(r, L.laneWidth), r.publicRoad ? LAYER.publicRoad : LAYER.road, false, r.publicRoad ? publicRoads : roads);
+  // Barrier approaches wider than their road (D-083 R5): cars queue there, so pave it.
+  for (const a of L.approaches ?? []) ribbon(a.points, a.width, LAYER.road, false, roads);
   batch.add(roadMat, roads);
   batch.add(publicMat, publicRoads);
 

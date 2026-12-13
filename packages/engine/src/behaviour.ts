@@ -297,3 +297,46 @@ export function doorPositions(grid: WalkGrid, field: FlowField, sx: number, sy: 
   }
   return out;
 }
+
+/**
+ * Group formations (D-083 R3, after Moussaïd et al. 2010, PLoS ONE 5(4) e10047): where member k
+ * (k ≥ 1; 0 is the leader) of a group of `size` walks relative to its leader, as [forward, right]
+ * in metres along the leader's facing direction, by the density `rho` (people/m²) where the group
+ * walks. Sparse (< 0.4): abreast, side by side (5: three abreast, two behind). Medium (< 1): two
+ * abreast closer, three in a V (the middle one, the leader, a little back), four in a U, five a V
+ * with two behind. Dense: single file (four: two pairs). The table is the spec's (section R3).
+ */
+export function formationSlot(size: number, k: number, rho: number, out: Float64Array): void {
+  let f = 0;
+  let r = 0;
+  if (rho < 0.4) {
+    if (size === 5 && k >= 3) {
+      f = -0.9;
+      r = k === 3 ? 0.375 : -0.375;
+    } else {
+      r = k === 1 ? 0.75 : k === 2 ? -0.75 : k === 3 ? 1.5 : -1.5;
+    }
+  } else if (rho < 1) {
+    if (size === 2) r = 0.6;
+    else if (size === 4) {
+      if (k === 1) r = 0.6;
+      else {
+        f = 0.35;
+        r = k === 2 ? -0.65 : 1.25;
+      }
+    } else if (k <= 2) {
+      f = 0.3;
+      r = k === 1 ? 0.65 : -0.65;
+    } else {
+      f = -0.9;
+      r = k === 3 ? 0.35 : -0.35;
+    }
+  } else if (size === 4) {
+    f = k === 1 ? 0 : -0.9;
+    r = k === 2 ? 0 : 0.6;
+  } else {
+    f = -0.9 * k;
+  }
+  out[0] = f;
+  out[1] = r;
+}

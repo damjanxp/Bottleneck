@@ -7,6 +7,7 @@ import { withTimedEvent } from "../library/scenarios.ts";
 // Type-only: PixiJS and uPlot are loaded on demand, so they stay out of the main chunk.
 import type { FrameStats } from "../render/VenueRenderer.ts";
 import { storeMapMode, storedMapMode, webglAvailable, type CameraPresetName, type MapMode, type MapView } from "../render/mapView.ts";
+import { storeLook3D, storedLook3D, type Look3D } from "../render3d/look.ts";
 import { formatBytesPerSecond, formatCount, formatDuration, formatRelativeClock } from "../sim/format.ts";
 import { MAX_LANES, headlines, laneLabel, withExtraLane, worstLane } from "../sim/headline.ts";
 import { describeParameters, elementName } from "../sim/parameters.ts";
@@ -17,7 +18,7 @@ import type { LoadedInfo, MetricsSummary, StatsMessage } from "../workerProtocol
 import { browserStore, loadVenueImage } from "../library/venueImages.ts";
 import { downloadText } from "./browserFiles.ts";
 import { Legend } from "./Legend.tsx";
-import { CapacityTable, ClockDisplay, Headlines, LaneTable, ManualBadge, ParametersList, Section, StateCounts, WorstLane, cardBase, type ClockInfo } from "./Panels.tsx";
+import { CapacityTable, ClockDisplay, CrowdCard, Headlines, LaneTable, ManualBadge, ParametersList, Section, StateCounts, WorstLane, cardBase, type ClockInfo } from "./Panels.tsx";
 import { BarrierTable, CarCounts, LotTable, ParkingHeadlineCard } from "./ParkingPanels.tsx";
 import { IconEyeOff, IconExit, IconFit, IconLayers, IconPause, IconPeak, IconPlay, IconRestart, IconStep, InfoTip, QueueLoader } from "./icons.tsx";
 import { btn, btnGhost, btnIcon, btnPrimary, btnSmall, cardTitle, chipWarn, overlay, segment, segmented, segmentOn, select } from "./styles.ts";
@@ -104,6 +105,12 @@ const IconClose = () => (
     <path d="M6 6l12 12M18 6L6 18" />
   </Glyph>
 );
+const IconSun = () => (
+  <Glyph>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </Glyph>
+);
 const PRESET_ICONS: Record<CameraPresetName, () => React.JSX.Element> = { overview: IconOverview, top: IconTop, worstQueue: IconWorstQueue };
 
 export function SimulationView({ venue, scenario, label, ownScenario, active, onCompare, onSaveWorking, onSaveRun, welcome = null }: SimulationViewProps) {
@@ -135,6 +142,14 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
   // 3D (three.js) by default, 2D floor plan on request or without WebGL2 (D-079).
   const [mapMode, setMapMode] = useState<MapMode>(() => (typeof window === "undefined" || !webglAvailable() ? "2d" : storedMapMode()));
   const goToPreset = useCallback((p: CameraPresetName) => rendererRef.current?.goTo?.(p), []);
+  // The 3D look: the night "flow" scene by default, daylight on request (D-083 R8).
+  const [look3d, setLook3d] = useState<Look3D>(() => (typeof window === "undefined" ? "flow" : storedLook3D()));
+  const toggleDaylight = () => {
+    const next: Look3D = look3d === "daylight" ? "flow" : "daylight";
+    setLook3d(next);
+    storeLook3D(next);
+    rendererRef.current?.setLook?.(next);
+  };
   const chooseMapMode = (m: MapMode) => {
     setMapMode(m);
     storeMapMode(m);
@@ -470,6 +485,9 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   );
                 })}
               </div>
+              <button type="button" className={`${btnIcon} size-7 ${look3d === "daylight" ? "bg-accent-soft text-accent" : ""}`} aria-pressed={look3d === "daylight"} onClick={toggleDaylight} aria-label={strings.controls.view3d.daylight} title={strings.controls.view3d.daylightHint}>
+                <IconSun />
+              </button>
             </>
           )}
           {showMap && (
@@ -545,7 +563,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.step(STEP_TICKS)} disabled={stepDisabled} aria-label={strings.controls.step} title={strings.controls.stepHint}>
                 <IconStep />
               </button>
-              <button type="button" className={`${btnIcon} font-mono text-[11px] font-semibold`} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} aria-label={strings.controls.plusMinute} title={strings.controls.plusMinuteHint}>
+              <button type="button" className={`${btnIcon} font-mono text-xs font-semibold`} onClick={() => controllerRef.current?.step(MINUTE_TICKS)} disabled={stepDisabled} aria-label={strings.controls.plusMinute} title={strings.controls.plusMinuteHint}>
                 +1m
               </button>
               <button type="button" className={btnIcon} onClick={() => controllerRef.current?.restart()} disabled={!loaded} aria-label={strings.controls.restart} title={strings.controls.restart}>
@@ -577,7 +595,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
             </div>
             {loaded && (
               <div className="flex items-center gap-3">
-                <span className="w-14 shrink-0 font-mono text-[11px] text-subtle tabular">{formatRelativeClock(loaded.startTime, clock.anchor, clock.fixedStart)}</span>
+                <span className="w-14 shrink-0 font-mono text-xs text-subtle tabular">{formatRelativeClock(loaded.startTime, clock.anchor, clock.fixedStart)}</span>
                 <input
                   type="range"
                   aria-label={strings.controls.scrubber}
@@ -589,7 +607,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
                   onChange={(e) => onScrub(Number(e.target.value))}
                   className="h-1.5 w-full cursor-pointer accent-accent"
                 />
-                <span className="w-14 shrink-0 text-right font-mono text-[11px] text-subtle tabular">{formatRelativeClock(loaded.endTime, clock.anchor, clock.fixedStart)}</span>
+                <span className="w-14 shrink-0 text-right font-mono text-xs text-subtle tabular">{formatRelativeClock(loaded.endTime, clock.anchor, clock.fixedStart)}</span>
               </div>
             )}
             {seek && (
@@ -650,6 +668,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
             )}
           </section>
         )}
+        {metrics?.crowd && <CrowdCard crowd={metrics.crowd} clock={clock} />}
         {metrics && metrics.elements.length > 0 && <CapacityTable elements={metrics.elements} names={names} clock={clock} onAddLane={onAddLane} addDisabled={busy} />}
         {loaded && stats && <LaneTable lanes={loaded.lanes} states={stats.lanes} names={laneNames} selected={selectedLane} onSelect={(id) => setSelectedLane((cur) => (cur === id ? null : id))} />}
         {layout && stats && <CarCounts counts={stats.carCounts} />}
@@ -694,7 +713,7 @@ export function SimulationView({ venue, scenario, label, ownScenario, active, on
           )}
         </Section>
         {paramRows.length > 0 && <ParametersList rows={paramRows} />}
-        {venue.attribution && <p className="px-1 text-[11px] text-subtle">{venue.attribution}</p>}
+        {venue.attribution && <p className="px-1 text-xs text-subtle">{venue.attribution}</p>}
         {!showMap && perf && <PerfOverlay controller={controllerRef} renderer={rendererRef} stats={stats} agentCount={loaded?.agentCount ?? 0} />}
       </aside>
     </div>
@@ -711,7 +730,7 @@ function PerfOverlay({ controller, renderer, stats, agentCount }: { controller: 
   const P = strings.perf;
   const ms = (v: number | undefined) => (v === undefined ? "–" : v.toFixed(1));
   return (
-    <div className={`${overlay} pointer-events-none absolute top-16 right-3 px-3 py-2 font-mono text-[11px] text-muted tabular`} aria-label={P.heading}>
+    <div className={`${overlay} pointer-events-none absolute top-16 right-3 px-3 py-2 font-mono text-xs text-muted tabular`} aria-label={P.heading}>
       <div>
         {P.agents}: {formatCount(agentCount)}
       </div>

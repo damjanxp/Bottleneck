@@ -128,11 +128,11 @@ describe("3D crowd layer", () => {
     // The walker's ring is faint, the queuing one solid.
     const ra = mesh(g, CROWD_MESH.rings).geometry.getAttribute("aRing").array as Float32Array;
     expect(ra[0]).toBeLessThan(ra[2] as number);
-    // moving: head lights; standing: brake lights; parked: none; diverted: roof sign.
+    // On the road: head lights (also standing in traffic, with brake lights); parked: none; diverted: roof sign.
     expect(drawnCars(g).map((c) => c.flags)).toEqual([
       [1, 0, 0],
       [0, 0, 0],
-      [0, 1, 0],
+      [1, 1, 0],
       [1, 0, 1],
     ]);
     expect(mesh(g, CROWD_MESH.carOutlines).count).toBe(4);

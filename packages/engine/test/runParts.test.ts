@@ -279,6 +279,9 @@ describe("personal space (D-080)", () => {
     expect(pairs / samples).toBeLessThan(0.1);
     expect(maxPairs).toBeLessThan(25);
     expect(deep).toBeLessThan(150);
-    expect(lineGapMin).toBeGreaterThan(0.59);
+    // Standing in a line people keep at least their bodies apart; with the start-up wave (D-083 R4)
+    // someone waiting to step up can stand closer than the 0.6 m slot spacing, and two children
+    // (radius 0.18 m, D-083 R1) can stand 0.36 m apart.
+    expect(lineGapMin).toBeGreaterThan(0.35);
   }, 120_000);
 });

@@ -6,7 +6,7 @@
 
 import * as THREE from "three";
 import { hash3 } from "./hash.ts";
-import { grassTexture } from "./textures.ts";
+import { flowGridTexture, grassTexture } from "./textures.ts";
 
 function lattice(seed: number, x: number, y: number): number {
   return hash3(seed, x, y) / 4294967296;
@@ -29,7 +29,11 @@ export function worldNoise(seed: number, x: number, y: number, cell: number): nu
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
-export function buildGround(box: { minX: number; minY: number; maxX: number; maxY: number }, margin: number, y: number, venue: { minX: number; minY: number; maxX: number; maxY: number }): THREE.Mesh {
+/**
+ * The ground. `flow` (the night look, D-083 R8): near black with a faint 5 m grid, fading darker
+ * far from the venue, instead of grass.
+ */
+export function buildGround(box: { minX: number; minY: number; maxX: number; maxY: number }, margin: number, y: number, venue: { minX: number; minY: number; maxX: number; maxY: number }, flow = false): THREE.Mesh {
   const x0 = box.minX - margin;
   const z0 = box.minY - margin;
   const w = box.maxX - box.minX + 2 * margin;
@@ -52,17 +56,27 @@ export function buildGround(box: { minX: number; minY: number; maxX: number; max
     const px = pos.getX(i);
     const pz = pos.getZ(i);
     uv.setXY(i, px, pz);
-    const n = 0.65 * worldNoise(91, px, pz, 70) + 0.35 * worldNoise(92, px, pz, 23);
-    tint.copy(lush).lerp(dry, Math.max(0, Math.min(1, (n - 0.25) * 1.6)));
     const dist = Math.hypot(px - cx, pz - cz);
     const fade = Math.max(0, Math.min(1, (dist - reach) / 300));
-    tint.lerp(far, fade);
+    if (flow) {
+      tint.setScalar(1 - 0.6 * fade);
+    } else {
+      const n = 0.65 * worldNoise(91, px, pz, 70) + 0.35 * worldNoise(92, px, pz, 23);
+      tint.copy(lush).lerp(dry, Math.max(0, Math.min(1, (n - 0.25) * 1.6)));
+      tint.lerp(far, fade);
+    }
     colors[3 * i] = tint.r;
     colors[3 * i + 1] = tint.g;
     colors[3 * i + 2] = tint.b;
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.MeshStandardMaterial({ map: grassTexture(), vertexColors: true, roughness: 1, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ map: flow ? flowGridTexture() : grassTexture(), vertexColors: true, roughness: flow ? 0.85 : 1, metalness: 0 });
+  // The grid stays faintly visible in the dark (as on the landing page).
+  if (flow) {
+    mat.emissive.setHex(0xffffff);
+    mat.emissiveIntensity = 1.1;
+    mat.emissiveMap = mat.map;
+  }
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "ground";
   mesh.receiveShadow = true;

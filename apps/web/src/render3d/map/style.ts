@@ -6,8 +6,11 @@
 import * as THREE from "three";
 import type { Obstacle } from "@bottleneck/schema";
 import { LANE_COLORS, MAP_DARK, MAP_LIGHT, ROAD_COLORS } from "../../render/palette.ts";
+import { FLOW } from "../look.ts";
 
 export interface Palette3D {
+  /** The night "flow" look (look.ts): dark surfaces, glowing markings, cyan edges. */
+  flow: boolean;
   ground: number;
   floor: number;
   floorLine: number;
@@ -44,10 +47,40 @@ export interface Palette3D {
   barrierBusy: number;
 }
 
-export function palette3D(dark: boolean): Palette3D {
+export function palette3D(dark: boolean, flow = false): Palette3D {
   const m = dark ? MAP_DARK : MAP_LIGHT;
   const r = ROAD_COLORS;
+  const base = basePalette(dark, m, r);
+  if (!flow) return base;
+  // Flow: the landing page's night scene. Surfaces go dark (lit by lamps and the moon), markings
+  // and lane status stay bright so they glow.
   return {
+    ...base,
+    flow: true,
+    ground: FLOW.ground,
+    floor: 0x1b2436,
+    floorLine: FLOW.floorLine,
+    kerb: 0x2a3550,
+    destination: 0x123a3a,
+    buildingWall: FLOW.glass,
+    roof: 0x141b2a,
+    wallBlock: 0x263044,
+    flatObstacle: 0x161d2b,
+    laneFloor: 0x1d2840,
+    rope: 0x5f6f8f,
+    road: 0x262a33,
+    publicRoad: 0x1f232b,
+    aisle: 0x2b3039,
+    lot: 0x30353f,
+    lotEdge: 0x7dd3fc,
+    stall: 0xbfe9f5,
+    marking: 0xe6f6ff,
+  };
+}
+
+function basePalette(dark: boolean, m: typeof MAP_DARK | typeof MAP_LIGHT, r: typeof ROAD_COLORS): Palette3D {
+  return {
+    flow: false,
     ground: dark ? 0x1a2119 : 0xc3cfa9,
     floor: dark ? 0x2a2f38 : 0xe2ddd3,
     floorLine: dark ? 0x353b46 : 0xdcd7cc,
