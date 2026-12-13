@@ -62,6 +62,7 @@ export {
   BARRIER_SERVICE_TIMES,
   CAR_SHARE_DEFAULTS,
   CarPhase,
+  DriverPersona,
   VEHICLE_DEFAULTS,
   defaultBarrierServiceTime,
   defaultPayStationServiceTime,

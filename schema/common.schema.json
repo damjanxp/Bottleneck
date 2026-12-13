@@ -309,7 +309,7 @@
     },
     "StallChoice": {
       "title": "StallChoice",
-      "description": "Which free stall a car takes: the one quickest to drive to from its entry barrier, or the one nearest to the lot's walking exit.",
+      "description": "Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter driverPersonas.",
       "type": "string",
       "enum": [
         "nearestEntry",

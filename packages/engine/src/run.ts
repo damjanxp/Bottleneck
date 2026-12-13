@@ -1091,7 +1091,7 @@ class PedestrianRun implements Run {
             venue,
             scenario,
             model.frame,
-            { first: this.carFirst, size: this.carSize, arrival: carArrival },
+            { first: this.carFirst, size: this.carSize, arrival: carArrival, kind: agents.kind },
             {
               seed: this.seed,
               carLength,
@@ -1275,6 +1275,7 @@ class PedestrianRun implements Run {
               aisleSpeed,
               barrierApproach: VEHICLE_DEFAULTS.barrierApproach,
               parkManoeuvre,
+              driverPersonas: { ...world.personaShares },
               barriers: world.groups.map((g) => ({
                 id: g.id,
                 kind: g.kind,
