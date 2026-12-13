@@ -228,7 +228,7 @@ namespace Bottleneck.Schema.Generated
     }
 
     /// <summary>
-    /// Which free stall a car takes: the one quickest to drive to from its entry barrier, or the one nearest to the lot's walking exit.
+    /// Which stalls drivers consider best: the ones quickest to drive to from an entry barrier, or the ones nearest to the lot's walking exit. Drivers do not all take the best free stall: how they search is set by the scenario parameter driverPersonas.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "11.6.2.0 (Newtonsoft.Json v13.0.0.0)")]
     public enum StallChoice
@@ -335,6 +335,12 @@ namespace Bottleneck.Schema.Generated
 
         [System.Text.Json.Serialization.JsonPropertyName("polygon")]
         public Polygon Polygon { get; set; } = new Polygon();
+
+        /// <summary>
+        /// Free walking speed on this area relative to level ground, for steps (about 0.6) and ramps (about 0.9). Default 1. Where areas overlap, the later one in the list wins.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonPropertyName("speedFactor")]
+        public double? SpeedFactor { get; set; } = default!;
 
     }
 
@@ -999,6 +1005,57 @@ namespace Bottleneck.Schema.Generated
         [System.Text.Json.Serialization.JsonPropertyName("parkManoeuvre")]
         public double? ParkManoeuvre { get; set; } = default!;
 
+        [System.Text.Json.Serialization.JsonPropertyName("demographics")]
+        public Demographics? Demographics { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("driverPersonas")]
+        public DriverPersonas? DriverPersonas { get; set; } = default!;
+
+    }
+
+    /// <summary>
+    /// Driver personas looking for a stall inside a car park, as relative shares (D-083 R5). The kinds follow the parking-search literature (Polak &amp; Axhausen 1990; Krapivsky &amp; Redner's meek and prudent drivers; choosing a row versus cruising; walking distance weighing more for older and less mobile people), but no study gives shares: the defaults are assumed (firstFree 0.35, closest 0.25, rowPicker 0.2, easyParker 0.1, nearDoor 0.1). firstFree takes the first acceptable free stall it passes on the way in; closest heads for the best free stall (by the lot's stallChoice) and loops if it was taken; rowPicker picks an aisle, the better ones more likely, and takes the best free stall in it; easyParker prefers stalls with free neighbours that are quick to drive out of and accepts a longer walk; nearDoor heads for the stalls nearest the lot's walking exit and accepts a long search. These shares apply to cars with nobody aboard who needs a short walk: a car carrying an older person, someone of reduced mobility, a wheelchair user or a child is always nearDoor, so the demographics shift the mix. Above 85% occupancy everybody but nearDoor drivers takes the first free stall they pass.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "11.6.2.0 (Newtonsoft.Json v13.0.0.0)")]
+    public partial class DriverPersonas
+    {
+
+        [System.Text.Json.Serialization.JsonPropertyName("firstFree")]
+        public double? FirstFree { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("closest")]
+        public double? Closest { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("rowPicker")]
+        public double? RowPicker { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("easyParker")]
+        public double? EasyParker { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("nearDoor")]
+        public double? NearDoor { get; set; } = default!;
+
+    }
+
+    /// <summary>
+    /// Who comes (D-083). Shares of people who are older (65+, slower), of reduced mobility (cane, crutches, pram; much slower) and wheelchair users, and the share of groups of 3-5 that are families with one or two children. Missing values use the defaults (older 0.08, reducedMobility 0.03, wheelchair 0.005, familyShare 0.35; assumed).
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "11.6.2.0 (Newtonsoft.Json v13.0.0.0)")]
+    public partial class Demographics
+    {
+
+        [System.Text.Json.Serialization.JsonPropertyName("older")]
+        public double? Older { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("reducedMobility")]
+        public double? ReducedMobility { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("wheelchair")]
+        public double? Wheelchair { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("familyShare")]
+        public double? FamilyShare { get; set; } = default!;
+
     }
 
     /// <summary>
@@ -1235,6 +1292,18 @@ namespace Bottleneck.Schema.Generated
         public double NearestLaneShare { get; set; } = default!;
 
         /// <summary>
+        /// Realistic behaviour settings (D-081, engine RUN_DEFAULTS.behaviour; assumed). Missing in runs recorded before D-083.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonPropertyName("behaviour")]
+        public System.Collections.Generic.Dictionary<string, object>? Behaviour { get; set; } = default!;
+
+        /// <summary>
+        /// Who came (D-083): shares of older people, reduced mobility, wheelchair users, the share of groups of 3-5 that are families, and the group slowdown per extra member. Missing in runs recorded before D-083.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonPropertyName("demographics")]
+        public System.Collections.Generic.Dictionary<string, double>? Demographics { get; set; } = default!;
+
+        /// <summary>
         /// Weidmann speed-density parameters.
         /// </summary>
         [System.Text.Json.Serialization.JsonPropertyName("speedDensity")]
@@ -1432,6 +1501,39 @@ namespace Bottleneck.Schema.Generated
         /// </summary>
         [System.Text.Json.Serialization.JsonPropertyName("parking")]
         public object Parking { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("crowd")]
+        public CrowdMetrics? Crowd { get; set; } = default!;
+
+    }
+
+    /// <summary>
+    /// Crowd comfort and queue behaviour (D-083). Missing in runs recorded before it. levelOfService: seconds × 2 m density cells spent at each Fruin walkway level of service A-F (A &gt; 5.6 m² per person, B 3.7-5.6, C 2.2-3.7, D 1.4-2.2, E 0.75-1.4, F ≤ 0.75; HCM/FHWA-RD-98-107), counted over occupied cells. worstMinutesAtEOrWorse: the most minutes any one cell spent at level E or F; cellsAtEOrWorse: cells that spent at least a minute there. waitingOutsideMax: the most people at once walking slowly (under 0.3 m/s) within 40 m of their lanes without having chosen one yet (the crowd in front of the gates, sampled every 10 s), and when. gaveUp: people who left without getting in (open-door events, after twice their patience). gateSwitches: groups that walked to another gate because theirs was too slow.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "11.6.2.0 (Newtonsoft.Json v13.0.0.0)")]
+    public partial class CrowdMetrics
+    {
+
+        [System.Text.Json.Serialization.JsonPropertyName("levelOfService")]
+        public System.Collections.Generic.List<double> LevelOfService { get; set; } = new System.Collections.Generic.List<double>();
+
+        [System.Text.Json.Serialization.JsonPropertyName("worstMinutesAtEOrWorse")]
+        public double WorstMinutesAtEOrWorse { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("cellsAtEOrWorse")]
+        public int CellsAtEOrWorse { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("waitingOutsideMax")]
+        public int WaitingOutsideMax { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("waitingOutsideMaxAt")]
+        public object WaitingOutsideMaxAt { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("gaveUp")]
+        public int GaveUp { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("gateSwitches")]
+        public int GateSwitches { get; set; } = default!;
 
     }
 
@@ -1726,6 +1828,12 @@ namespace Bottleneck.Schema.Generated
         /// </summary>
         [System.Text.Json.Serialization.JsonPropertyName("parkManoeuvre")]
         public double ParkManoeuvre { get; set; } = default!;
+
+        /// <summary>
+        /// Driver persona shares used for the stall search (defaults, assumed, merged with the scenario's driverPersonas). Cars carrying an older person, someone of reduced mobility, a wheelchair user or a child are nearDoor regardless.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonPropertyName("driverPersonas")]
+        public DriverPersonas2? DriverPersonas { get; set; } = default!;
 
         [System.Text.Json.Serialization.JsonPropertyName("barriers")]
         public System.Collections.Generic.List<ResolvedBarrier> Barriers { get; set; } = new System.Collections.Generic.List<ResolvedBarrier>();
@@ -2356,6 +2464,27 @@ namespace Bottleneck.Schema.Generated
         [System.Runtime.Serialization.EnumMember(Value = @"payStation")]
         PayStation = 2,
 
+
+    }
+
+    [System.CodeDom.Compiler.GeneratedCode("NJsonSchema", "11.6.2.0 (Newtonsoft.Json v13.0.0.0)")]
+    public partial class DriverPersonas2
+    {
+
+        [System.Text.Json.Serialization.JsonPropertyName("firstFree")]
+        public double FirstFree { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("closest")]
+        public double Closest { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("rowPicker")]
+        public double RowPicker { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("easyParker")]
+        public double EasyParker { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("nearDoor")]
+        public double NearDoor { get; set; } = default!;
 
     }
 
