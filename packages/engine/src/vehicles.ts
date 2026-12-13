@@ -3169,7 +3169,10 @@ export class VehicleWorld {
     }
     const f = this.freestLane(next, carry);
     if (f.lane < 0) return 0;
-    const pos = this.landing(car, edge, next, f.lane, f.pos);
+    // A target right at the start of the edge (a stall by the aisle's entrance): stop on it, not past
+    // it (else the car would go round the aisle for ever and never get there).
+    const want = !toBarrier && next === targetEdge ? Math.min(f.pos, cars.tPos[car] as number) : f.pos;
+    const pos = this.landing(car, edge, next, f.lane, want);
     if (pos < 0) return 0;
     this.listOf(next, f.lane).push(car);
     cars.prevEdge[car] = edge;
