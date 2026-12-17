@@ -336,7 +336,7 @@ export function buildFurniture(plan: FurniturePlan, group: THREE.Group, labels: 
     setNight(level) {
       const n = Math.max(0, Math.min(1, level));
       if (poolMat) {
-        poolMat.opacity = 0.55 * n;
+        poolMat.opacity = 0.32 * n;
         const pools = group.getObjectByName("lamp-pools");
         if (pools) pools.visible = n > 0.02;
       }

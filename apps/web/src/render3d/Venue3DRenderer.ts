@@ -169,6 +169,7 @@ export class Venue3DRenderer {
     }
     const vs = buildVenueScene({ venue, lanes, vehicleLayout, theme: this.worldTheme() });
     this.venueScene = vs;
+    vs.setDetail(this.post.qualitySettings.cityDetail);
     this.scene.add(vs.group);
     vs.setLaneStates(this.laneStates);
     this.crowd.setCarLength(vehicleLayout?.carLength ?? 4.5);
@@ -376,6 +377,7 @@ export class Venue3DRenderer {
   private applyQuality(): void {
     const s = this.post.qualitySettings;
     this.lighting.setShadowQuality({ mapSize: s.shadowMapSize, radius: s.shadowRadius });
+    this.venueScene?.setDetail(s.cityDetail);
     this.markDirty();
   }
 
@@ -387,10 +389,19 @@ export class Venue3DRenderer {
   private readonly frame = (now: number): void => {
     this.rafId = 0;
     if (this.destroyed) return;
+    // Hidden (another section is open): draw nothing, so a background run does not take the CPU and
+    // GPU from what is on screen. Showing it again resizes the host, and the resize asks for a frame.
+    if (this.host.clientWidth === 0 || this.host.clientHeight === 0) {
+      this.dirty = true;
+      this.lastFrameAt = 0;
+      this.lastTickAt = 0;
+      this.lastAnimatedAt = 0;
+      return;
+    }
     const realDt = this.lastTickAt > 0 ? Math.min(0.1, (now - this.lastTickAt) / 1000) : 0;
     this.lastTickAt = now;
     const cameraMoving = this.rig.tick(realDt);
-    const sceneMoving = this.venueScene?.tick(realDt) ?? false;
+    const sceneMoving = this.venueScene?.tick(realDt, this.playing) ?? false;
     const glowHad = this.glow?.hasPending ?? false;
     const glowWaiting = this.glow?.tick(performance.now()) ?? false;
     if (glowHad && !glowWaiting) this.dirty = true;
