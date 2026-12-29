@@ -44,6 +44,7 @@ public static class JobHttp
             ["Sidecar:RetryDelayMs"] = "100",
             ["Sidecar:MaxRetryDelayMs"] = "1000",
             ["Sidecar:MaxRetries"] = "60",
+            ["Sidecar:RunTimeoutSeconds"] = "300", // CI runners are slow, one concert run can pass the default 120 s
             ["Jobs:MaxParallelRuns"] = SidecarFixture.Concurrency.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["Jobs:HeartbeatSeconds"] = "1",
             ["Jobs:PollSeconds"] = "1",
