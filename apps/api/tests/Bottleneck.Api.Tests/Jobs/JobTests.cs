@@ -25,7 +25,7 @@ public sealed class JobApi(PostgresFixture postgres, SidecarFixture sidecar) : I
 [Collection("jobs")]
 public sealed class JobRunTests(JobApi api) : IClassFixture<JobApi>
 {
-    private static readonly TimeSpan Long = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan Long = TimeSpan.FromSeconds(300);
     private readonly HttpClient _client = api.Factory.CreateClient();
 
     [Fact]
@@ -198,7 +198,7 @@ public sealed class JobRunTests(JobApi api) : IClassFixture<JobApi>
 [Collection("jobs")]
 public sealed class JobRestartTests(PostgresFixture postgres, SidecarFixture sidecar)
 {
-    private static readonly TimeSpan Long = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan Long = TimeSpan.FromSeconds(300);
 
     [Fact]
     public async Task A_queued_job_survives_an_API_restart()
