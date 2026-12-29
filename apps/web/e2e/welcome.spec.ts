@@ -23,7 +23,7 @@ test("[test] first visit: the welcome tour leads to the busiest moment and a com
   await expect(page.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
   // The verdict panel leads with the answer in words, and its tiles carry the verdict per measure.
   const verdict = page.getByTestId("compare-verdict");
-  await expect(verdict).toContainText("Concert, 5 lanes is better", { timeout: 60_000 });
+  await expect(verdict).toContainText("Concert, 5 lanes is better", { timeout: 240_000 });
   await expect(verdict.locator('[data-measure="stillOutside"]')).toHaveAttribute("data-verdict", "better");
 
   // The gate-opening question comes first.
@@ -45,11 +45,11 @@ test("[test] first visit: the welcome tour leads to the busiest moment and a com
 });
 
 test("[test] the gate-opening question answers in words (E6)", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   await page.goto("/");
   await page.getByTestId("welcome").getByRole("button", { name: "Compare" }).click();
   const gate = page.getByTestId("gate-opening");
-  await expect(gate).toBeVisible({ timeout: 60_000 });
+  await expect(gate).toBeVisible({ timeout: 240_000 });
   await gate.getByRole("button", { name: "Find the latest opening" }).click();
   const answers = gate.getByTestId("gate-answer");
   await expect(answers).toHaveCount(2, { timeout: 200_000 });

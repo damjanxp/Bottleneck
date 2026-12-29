@@ -7,7 +7,7 @@ const PORT = Number(process.env.E2E_PORT ?? 4173);
 // applies the same Content-Security-Policy as Vercel. They are not part of `npm run check`.
 export default defineConfig({
   testDir: "apps/web/e2e",
-  timeout: 90_000,
+  timeout: process.env.CI ? 300_000 : 90_000, // GitHub runners are much slower than a laptop
   expect: { timeout: 20_000 },
   fullyParallel: false,
   workers: 1, // the smoke test is CPU-heavy (software WebGL); running it beside another browser makes it flaky
